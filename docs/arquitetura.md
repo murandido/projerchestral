@@ -30,9 +30,9 @@ Erros vêm como `{"error": "mensagem"}`.
 ## Decisões
 
 - **Sem banco.** Os projetos são os containers com o rótulo `com.docker.compose.project`. Containers criados fora do Compose são só contados.
-- **Sem framework.** A tela é HTML, CSS e JavaScript puros, embutidos no binário. Não há etapa de build para ela.
+- **Sem framework.** A tela é HTML, CSS e JavaScript puros, embutidos no binário junto com a fonte. Nada é baixado de outros sites. Não há etapa de build para ela.
 - **Fora do Docker.** O painel roda no systemd, para não depender do que ele controla.
-- **Consulta sob demanda.** A tela pergunta a cada 5 segundos, só com a aba visível. A leitura vale por 2 segundos, então várias abas custam quase o mesmo que uma.
+- **Consulta sob demanda.** A tela pergunta a cada 5 segundos, só com a aba visível, e a cada 3 segundos nos logs abertos. A leitura vale por 2 segundos, então várias abas custam quase o mesmo que uma.
 - **CPU em relação à máquina toda.** 100% significa todos os núcleos ocupados. O valor aparece a partir da segunda leitura.
 - **Uma ação por vez.** Uma ação iniciada continua mesmo se a aba for fechada.
 - **Ordem de início.** Os containers são iniciados pela API do Docker, um a um, sem seguir o `depends_on` do Compose.

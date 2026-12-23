@@ -4,14 +4,16 @@ Painel leve para ver e controlar os projetos Docker Compose de uma VPS. Fica ace
 
 [![CI](https://github.com/murandido/projerchestral/actions/workflows/ci.yml/badge.svg)](https://github.com/murandido/projerchestral/actions/workflows/ci.yml)
 
-![Painel com três projetos de exemplo](docs/painel.png)
+![Painel com quatro projetos de exemplo](docs/painel.png)
 
 ## O que faz
 
 - Mostra CPU, memória e disco da máquina.
 - Agrupa os containers por projeto, com estado, CPU, RAM e imagem de cada um.
 - Inicia, para e reinicia um projeto inteiro.
-- Mostra as últimas 300 linhas de log de cada container.
+- Mostra as últimas 300 linhas de log de cada container, ao vivo e com filtro.
+- Avisa no topo quando algum projeto precisa de atenção.
+- Funciona no celular, com tema claro e escuro, e pode ser instalado na tela inicial.
 
 É um binário único em Go, sem banco e sem dependências externas. O estado vem direto do Docker, então nada quebra se o painel sair do ar.
 
@@ -57,3 +59,7 @@ Quem controla o Docker controla a máquina. Por isso o painel só escuta em `127
 - [ ] Voltar para a versão anterior
 - [ ] Apagar imagens antigas depois de cada publicação
 - [ ] Cadastrar projeto novo, público ou privado
+
+## Créditos
+
+A fonte é a [Instrument Sans](https://github.com/Instrument/instrument-sans), sob a licença [SIL OFL 1.1](internal/server/static/instrument-sans-LICENSE.txt).

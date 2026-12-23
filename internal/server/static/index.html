@@ -1,10 +1,52 @@
 <!DOCTYPE html>
-<html lang="pt-BR"><head><meta charset="utf-8"><title>Projerchestral</title>
-<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark">
-<link rel="icon" href="icon.svg"><link rel="stylesheet" href="style.css"></head><body><main>
-<header><h1>Projerchestral</h1><span class="mut" id="when">Carregando</span></header>
-<div class="err" id="err" role="alert" hidden></div>
-<dl class="host" id="host"></dl><div id="list"></div><p class="mut" id="loose"></p>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Projerchestral</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f1f4f2" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0f1513" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="icon.svg">
+<link rel="manifest" href="manifest.json">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <header class="bar">
+    <span class="brand"><img src="icon.svg" alt="" width="28" height="28">Projerchestral</span>
+    <span class="live" id="live"><i></i><span id="when">Conectando</span></span>
+  </header>
+  <div class="err" id="err" role="alert" hidden></div>
+  <section class="intro">
+    <h1 id="verdict">Carregando</h1>
+    <p class="mut" id="facts">&nbsp;</p>
+  </section>
+  <section class="host" id="host" aria-label="Uso da VPS"></section>
+  <section id="list" aria-label="Projetos"></section>
+  <p class="mut" id="loose" hidden></p>
 </main>
-<dialog id="dlg" aria-labelledby="dt"><div class="top"><h2 id="dt"></h2><div class="acts"><button id="again">Atualizar</button><button id="close">Fechar</button></div></div><pre id="log" tabindex="0"></pre></dialog>
-<script src="app.js"></script></body></html>
+
+<dialog id="logs" class="logs" aria-labelledby="logs-title">
+  <div class="logs-top">
+    <h2 id="logs-title"></h2>
+    <button id="logs-close" class="quiet">Fechar</button>
+  </div>
+  <div class="logs-tools">
+    <input id="logs-filter" type="search" placeholder="Filtrar linhas" aria-label="Filtrar linhas" autocomplete="off">
+    <label class="check"><input id="logs-follow" type="checkbox" checked>Acompanhar</label>
+  </div>
+  <div id="logs-body" class="logs-body" tabindex="0" role="region" aria-label="Linhas de log"></div>
+  <p class="mut logs-foot" id="logs-foot"></p>
+</dialog>
+
+<dialog id="ask" class="ask" aria-labelledby="ask-title" aria-describedby="ask-text">
+  <h2 id="ask-title"></h2>
+  <p id="ask-text"></p>
+  <div class="acts"><button id="ask-no" class="quiet">Cancelar</button><button id="ask-yes"></button></div>
+</dialog>
+
+<div id="toast" class="toast" role="status"></div>
+<script src="app.js"></script>
+</body>
+</html>

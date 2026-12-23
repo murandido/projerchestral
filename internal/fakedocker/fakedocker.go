@@ -8,16 +8,17 @@ import (
 	"time"
 )
 
-type item struct{ project, name, image, state string }
+type item struct{ project, name, image, state, health string }
 
 // Handler devolve um Docker de mentira com projetos de exemplo.
 func Handler() http.Handler {
 	var mu sync.Mutex
 	items := []*item{
-		{"caddy", "caddy-1", "caddy:2-alpine", "running"},
-		{"loja", "loja-api-1", "ghcr.io/exemplo/loja-api:1.4.2", "running"},
-		{"loja", "loja-db-1", "postgres:16-alpine", "running"},
-		{"notas", "notas-web-1", "ghcr.io/exemplo/notas:0.3.0", "exited"},
+		{"caddy", "caddy-1", "caddy:2-alpine", "running", "healthy"},
+		{"loja", "loja-api-1", "ghcr.io/exemplo/loja-api:1.4.2", "running", "healthy"},
+		{"loja", "loja-db-1", "postgres:16-alpine", "running", "healthy"},
+		{"notas", "notas-web-1", "ghcr.io/exemplo/notas:0.3.0", "exited", "healthy"},
+		{"agenda", "agenda-web-1", "ghcr.io/exemplo/agenda:2.0.1", "running", "unhealthy"},
 	}
 	find := func(r *http.Request) *item {
 		for _, i := range items {
@@ -36,7 +37,7 @@ func Handler() http.Handler {
 			if n > 0 {
 				fmt.Fprint(w, ",")
 			}
-			status := "Up 3 days (healthy)"
+			status := "Up 3 days (" + i.health + ")"
 			if i.state != "running" {
 				status = "Exited (0) 2 hours ago"
 			}
@@ -54,8 +55,16 @@ func Handler() http.Handler {
 		fmt.Fprint(w, `{"Config":{"Tty":true}}`)
 	})
 	mux.HandleFunc("GET /containers/{id}/logs", func(w http.ResponseWriter, r *http.Request) {
-		for n := range 12 {
-			fmt.Fprintf(w, "2026-01-01T12:00:%02dZ %s: requisição atendida em %d ms\n", n, r.PathValue("id"), 10+n*3)
+		now := time.Now().UTC()
+		for n := range 40 {
+			level, msg := "INFO", fmt.Sprintf("requisição atendida em %d ms", 10+n*3)
+			switch n % 17 {
+			case 9:
+				level, msg = "WARN", "resposta lenta do banco"
+			case 14:
+				level, msg = "ERROR", "conexão recusada, tentando de novo"
+			}
+			fmt.Fprintf(w, "%s %s %s\n", now.Add(time.Duration(n-40)*time.Second).Format(time.RFC3339Nano), level, msg)
 		}
 	})
 	mux.HandleFunc("POST /containers/{id}/{act}", func(w http.ResponseWriter, r *http.Request) {
