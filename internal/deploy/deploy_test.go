@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/murandido/projerchestral/internal/docker"
 )
@@ -62,6 +63,7 @@ type env struct {
 	calls   []string
 	fail    func(call string) bool
 	removed []string
+	crash   string // projeto que cai depois de subir
 }
 
 func setup(t *testing.T, workdir string) *env {
@@ -74,6 +76,10 @@ func setup(t *testing.T, workdir string) *env {
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /containers/json", func(w http.ResponseWriter, r *http.Request) {
+		if e.crash != "" && strings.Contains(strings.Join(e.calls, "\n"), "up ") {
+			fmt.Fprintf(w, `[{"Id":"novo","Names":["/x"],"State":"restarting","Status":"Restarting (1)","Labels":{"com.docker.compose.project":%q}}]`, e.crash)
+			return
+		}
 		fmt.Fprintf(w, `[{"Id":"a","Names":["/loja-api-1"],"State":"running","Status":"Up","Labels":{"com.docker.compose.project":"loja","com.docker.compose.project.working_dir":%q}}]`, workdir)
 	})
 	mux.HandleFunc("GET /images/json", func(w http.ResponseWriter, r *http.Request) {
@@ -84,6 +90,7 @@ func setup(t *testing.T, workdir string) *env {
 		fmt.Fprint(w, `[{"Id":"i5","RepoTags":["ghcr.io/eu/loja-api:1.5.0"],"Size":9},{"Id":"i4","RepoTags":["ghcr.io/eu/loja-api:1.4.2"],"Size":9},
 {"Id":"i3","RepoTags":["ghcr.io/eu/loja-api:1.3.0"],"Size":5000000},{"Id":"i2","RepoTags":[],"Size":3000000},{"Id":"i1","RepoTags":["ghcr.io/eu/loja-api:1.1.0","outra:1"],"Size":9}]`)
 	})
+	mux.HandleFunc("GET /volumes", func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, `{"Volumes":[{"Name":"antigo_dados"}]}`) })
 	mux.HandleFunc("DELETE /images/{name...}", func(w http.ResponseWriter, r *http.Request) {
 		e.removed = append(e.removed, r.PathValue("name"))
 		fmt.Fprint(w, "[]")
@@ -97,7 +104,7 @@ func setup(t *testing.T, workdir string) *env {
 	go s.Serve(l)
 	t.Cleanup(func() { s.Close() })
 
-	e.Deployer = New(Config{Dir: e.dir, Run: func(_ context.Context, dir, project string, a ...string) (string, error) {
+	e.Deployer = New(Config{Dir: e.dir, Settle: time.Nanosecond, Run: func(_ context.Context, dir, project string, a ...string) (string, error) {
 		body, _ := os.ReadFile(filepath.Join(dir, "compose.yaml"))
 		c := a[0]
 		if c == "compose" {
@@ -180,6 +187,17 @@ func TestBadVersionRollsBack(t *testing.T) {
 	}
 	if len(e.removed) != 0 || len(readHistory(filepath.Join(e.dir, "loja"))) != 0 {
 		t.Fatal("falha não pode apagar imagem nem entrar no histórico")
+	}
+}
+
+func TestCrashAfterStartRollsBack(t *testing.T) {
+	e := setup(t, "")
+	e.crash = "loja"
+	if j := e.publish(t, "1.4.2", "1.5.0"); j.State != "failed" || !strings.Contains(j.Message, "voltou ao ar") {
+		t.Fatalf("%+v", j)
+	}
+	if b, _ := os.ReadFile(filepath.Join(e.dir, "loja", "compose.yaml")); string(b) != sample {
+		t.Fatal("não restaurou o arquivo")
 	}
 }
 

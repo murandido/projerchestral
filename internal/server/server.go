@@ -48,6 +48,9 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("GET /api/state", s.state)
 	mux.HandleFunc("GET /api/projects/{project}/logs/{container}", s.logs)
 	mux.HandleFunc("GET /api/projects/{project}/versions", s.versions)
+	mux.HandleFunc("GET /api/options", func(w http.ResponseWriter, r *http.Request) { reply(w, http.StatusOK, s.dep.Options()) })
+	mux.HandleFunc("GET /api/tags", s.tags)
+	mux.HandleFunc("POST /api/projects", s.create)
 	mux.HandleFunc("GET /api/job", func(w http.ResponseWriter, r *http.Request) { reply(w, http.StatusOK, s.dep.Job()) })
 	mux.HandleFunc("POST /api/projects/{project}/publish", s.publish)
 	mux.HandleFunc("POST /api/projects/{project}/{action}", s.action)
@@ -164,6 +167,46 @@ func (s *server) publish(w http.ResponseWriter, r *http.Request) {
 	go func() {
 		defer func() { s.col.Expire(); <-s.act }()
 		s.dep.Publish(ctx, plan)
+	}()
+	reply(w, http.StatusAccepted, started)
+}
+
+func (s *server) tags(w http.ResponseWriter, r *http.Request) {
+	tags, err := s.dep.Tags(r.Context(), r.FormValue("image"))
+	if err != nil {
+		fail(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	reply(w, http.StatusOK, tags)
+}
+
+// create cadastra um projeto. As variáveis podem ter segredos e nunca vão para o log.
+func (s *server) create(w http.ResponseWriter, r *http.Request) {
+	var in deploy.NewProject
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&in); err != nil {
+		fail(w, http.StatusBadRequest, "pedido inválido")
+		return
+	}
+	select {
+	case s.act <- struct{}{}:
+	default:
+		fail(w, http.StatusConflict, "outra ação está em andamento")
+		return
+	}
+	ctx := context.WithoutCancel(r.Context())
+	check, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	c, err := s.dep.PrepareCreate(check, in)
+	if err != nil {
+		<-s.act
+		fail(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	log.Printf("ação=cadastrar projeto=%q imagem=%q versão=%q acesso=%q usuário=%q", in.Name, in.Image, in.Tag, in.Access, r.Header.Get("Tailscale-User-Login"))
+	started := s.dep.BeginCreate(c)
+	go func() {
+		defer func() { s.col.Expire(); <-s.act }()
+		s.dep.Create(ctx, c)
 	}()
 	reply(w, http.StatusAccepted, started)
 }

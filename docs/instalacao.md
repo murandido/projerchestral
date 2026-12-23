@@ -24,10 +24,11 @@ O script:
 
 1. cria o usuário de sistema `projerchestral`, com acesso ao Docker;
 2. instala o binário em `/usr/local/bin/projerchestral`;
-3. cria `/etc/projerchestral.env` com o endereço da máquina e o dono dela no Tailscale, se o arquivo ainda não existir;
+3. cria `/etc/projerchestral.env` com o endereço da máquina e o dono dela no Tailscale, se o arquivo ainda não existir, e acrescenta o IP do Tailscale se faltar;
 4. liga o serviço no systemd e confere se ele recusa um pedido sem identificação;
 5. cria `/srv/apps`, a pasta dos projetos que o painel pode [publicar](publicar.md);
-6. publica o painel só na tailnet com `tailscale serve`.
+6. liga `net.ipv4.ip_nonlocal_bind`, para os projetos privados subirem no boot mesmo se o Docker ligar antes do Tailscale;
+7. publica o painel só na tailnet com `tailscale serve`.
 
 No fim ele mostra o endereço do painel. O primeiro acesso pode demorar alguns segundos, enquanto o certificado é emitido.
 
@@ -41,6 +42,10 @@ Fica em `/etc/projerchestral.env`. Reinicie o serviço depois de mudar.
 | `PROJERCHESTRAL_USERS` | obrigatória | Usuários do Tailscale com acesso, separados por vírgula |
 | `PROJERCHESTRAL_ADDR` | `127.0.0.1:8088` | Endereço local. Só aceita loopback |
 | `PROJERCHESTRAL_APPS` | `/srv/apps` | Pasta dos projetos que podem ser publicados. Para usar outra, ajuste também `ReadWritePaths` no serviço |
+| `PROJERCHESTRAL_TAILSCALE_IP` | preenchida pelo `install.sh` | IPv4 da máquina no Tailscale, onde abrem os projetos privados |
+| `PROJERCHESTRAL_SITES` | `/srv/sites` | Pasta de sites do Caddy. Se existir, libera [projetos públicos](cadastrar.md#ligar-projetos-públicos) |
+| `PROJERCHESTRAL_CADDY` | `caddy-caddy-1` | Container do Caddy |
+| `PROJERCHESTRAL_PROXY_NETWORK` | `web` | Rede do Docker em que o Caddy está |
 | `PROJERCHESTRAL_DOCKER_SOCKET` | `/var/run/docker.sock` | Socket do Docker |
 
 ## Atualizar

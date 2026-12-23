@@ -4,6 +4,8 @@ O painel troca a versão da imagem de um projeto, confere se ela subiu e volta s
 
 ## Preparar um projeto
 
+Projetos criados em **Novo projeto** já nascem prontos ([Cadastrar projetos](cadastrar.md)). Para os outros:
+
 1. Crie uma pasta com o nome do projeto em `/srv/apps`, com um `compose.yaml` dentro.
 2. Escreva a versão por extenso na linha da imagem:
 
@@ -45,7 +47,7 @@ Sem `healthcheck`, o painel só consegue ver se o container ficou ligado. Com el
 1. Confere os arquivos do projeto com `docker compose config`.
 2. Baixa a versão nova. Até aqui, uma falha não muda nada.
 3. Troca a versão no `compose.yaml` e roda `docker compose up`.
-4. Espera até 2 minutos os containers ficarem prontos.
+4. Espera até 2 minutos os containers ficarem prontos e observa por 5 segundos se algum cai.
 5. Se não ficarem, restaura o arquivo, sobe a versão anterior e mostra o motivo.
 6. Se ficarem, apaga as imagens antigas daquele projeto. Ficam a atual, a anterior e as que outro container usa.
 

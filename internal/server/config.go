@@ -3,6 +3,7 @@ package server
 import (
 	"errors"
 	"net"
+	"net/netip"
 	"os"
 	"strings"
 
@@ -17,6 +18,8 @@ type Config struct {
 	Socket string
 	Deploy deploy.Config
 }
+
+var tailnet = netip.MustParsePrefix("100.64.0.0/10")
 
 // LoadConfig lê e valida o ambiente.
 func LoadConfig() (Config, error) {
@@ -33,9 +36,14 @@ func LoadConfig() (Config, error) {
 		Users:  map[string]bool{},
 	}
 	c.Deploy = deploy.Config{
-		Dir:       get("PROJERCHESTRAL_APPS", "/srv/apps"),
-		Socket:    c.Socket,
-		ConfigDir: get("STATE_DIRECTORY", "/var/lib/projerchestral"),
+		Dir:          get("PROJERCHESTRAL_APPS", "/srv/apps"),
+		Socket:       c.Socket,
+		ConfigDir:    get("STATE_DIRECTORY", "/var/lib/projerchestral"),
+		Host:         c.Host,
+		TailscaleIP:  get("PROJERCHESTRAL_TAILSCALE_IP", ""),
+		Sites:        get("PROJERCHESTRAL_SITES", "/srv/sites"),
+		Caddy:        get("PROJERCHESTRAL_CADDY", "caddy-caddy-1"),
+		ProxyNetwork: get("PROJERCHESTRAL_PROXY_NETWORK", "web"),
 	}
 	for _, u := range strings.Split(get("PROJERCHESTRAL_USERS", ""), ",") {
 		if u = strings.ToLower(strings.TrimSpace(u)); u != "" {
@@ -51,6 +59,12 @@ func LoadConfig() (Config, error) {
 	}
 	if c.Host == "" || len(c.Users) == 0 {
 		return c, errors.New("defina PROJERCHESTRAL_HOST e PROJERCHESTRAL_USERS")
+	}
+	// Um IP comum abriria os projetos privados para a internet.
+	if ip := c.Deploy.TailscaleIP; ip != "" {
+		if a, err := netip.ParseAddr(ip); err != nil || !tailnet.Contains(a) {
+			return c, errors.New("PROJERCHESTRAL_TAILSCALE_IP precisa ser o IPv4 do Tailscale, que começa com 100")
+		}
 	}
 	return c, nil
 }

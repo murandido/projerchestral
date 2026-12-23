@@ -19,8 +19,11 @@
 <main class="main">
   <section class="list" aria-label="Projetos">
     <p class="err" id="err" role="alert" hidden></p>
-    <h1 id="verdict">Carregando</h1>
-    <p class="facts" id="facts">&nbsp;</p>
+    <div class="title">
+      <div><h1 id="verdict">Carregando</h1><p class="facts" id="facts">&nbsp;</p></div>
+      <button id="add" hidden>Novo projeto</button>
+    </div>
+    <div class="job" id="new-job" role="status" hidden><p id="new-text"></p><pre id="new-out" tabindex="0" aria-label="Saída do cadastro"></pre><div class="acts"><button id="new-fix">Corrigir</button><button id="new-close">Fechar</button></div></div>
     <div class="r head" aria-hidden="true"><span>Projeto</span><span>Estado</span><span class="n">CPU</span><span class="bar-col">Memória</span><span class="n mem">Memória</span></div>
     <div id="rows"></div>
     <p class="facts" id="loose" hidden></p>
@@ -29,6 +32,7 @@
     <button id="back" class="back">Voltar</button>
     <h2 id="d-name"></h2>
     <p class="facts" id="d-info"></p>
+    <p class="facts" id="d-url" hidden><a target="_blank" rel="noopener noreferrer"></a></p>
     <p class="facts" id="d-version" hidden></p>
     <div class="acts" id="d-acts"></div>
     <div class="job" id="d-job" role="status" hidden><p id="job-text"></p><pre id="job-out" tabindex="0" aria-label="Saída da publicação"></pre></div>
@@ -45,6 +49,33 @@
   <h2 id="ask-title"></h2>
   <p id="ask-text"></p>
   <div class="acts"><button id="ask-yes" class="main-btn"></button><button id="ask-no">Cancelar</button></div>
+</dialog>
+<dialog id="new" aria-labelledby="new-title">
+  <form id="new-form" autocomplete="off">
+    <h2 id="new-title">Novo projeto</h2>
+    <p>A imagem precisa estar pronta no GitHub Container Registry.</p>
+    <label class="field">Imagem<input name="image" required placeholder="ghcr.io/voce/app" spellcheck="false" autocapitalize="off"></label>
+    <div class="pair">
+      <label class="field">Versão<input name="tag" required list="new-tags" spellcheck="false" autocapitalize="off"></label>
+      <label class="field">Nome<input name="name" required maxlength="40" pattern="[a-z0-9][a-z0-9_\-]*" title="Letras minúsculas, números, - e _" spellcheck="false" autocapitalize="off"></label>
+    </div>
+    <datalist id="new-tags"></datalist>
+    <p class="hint" id="new-hint" role="status"></p>
+    <fieldset><legend>Quem acessa</legend><div class="options">
+      <label><input type="radio" name="access" value="private"><span>Só eu, pelo Tailscale</span></label>
+      <label><input type="radio" name="access" value="public"><span>Qualquer pessoa, por um domínio</span></label>
+      <label><input type="radio" name="access" value="none"><span>Ninguém, não tem página</span></label>
+    </div></fieldset>
+    <label class="field" id="new-domain">Domínio, já apontado para a VPS<input name="domain" placeholder="app.seudominio.com" spellcheck="false" autocapitalize="off"></label>
+    <div class="pair">
+      <label class="field" id="new-port">Porta do programa<input name="port" type="number" min="1" max="65535" placeholder="3000"></label>
+      <label class="field">Limite de memória<select name="memory"><option value="128">128 MB</option><option value="256">256 MB</option><option value="512" selected>512 MB</option><option value="1024">1 GB</option><option value="2048">2 GB</option></select></label>
+    </div>
+    <label class="field">Pasta de dados, se o programa guarda algo<input name="data" placeholder="/data" spellcheck="false" autocapitalize="off"></label>
+    <label class="field">Variáveis, uma por linha<textarea name="env" rows="4" placeholder="CHAVE=valor" spellcheck="false" autocapitalize="off"></textarea></label>
+    <p class="hint bad" id="new-err" role="alert"></p>
+    <div class="acts"><button class="main-btn" id="new-yes">Cadastrar e subir</button><button type="button" id="new-no">Cancelar</button></div>
+  </form>
 </dialog>
 <dialog id="pub" aria-labelledby="pub-title">
   <form method="dialog" id="pub-form">

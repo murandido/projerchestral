@@ -101,6 +101,39 @@ func (d *Client) Act(ctx context.Context, id, action string) error {
 	return res.Body.Close()
 }
 
+// IPs devolve os endereços do container nas redes do Docker.
+func (d *Client) IPs(ctx context.Context, id string) (out []string, err error) {
+	var info struct {
+		NetworkSettings struct {
+			Networks map[string]struct{ IPAddress string }
+		}
+	}
+	if err := d.get(ctx, "/containers/"+url.PathEscape(id)+"/json", &info); err != nil {
+		return nil, err
+	}
+	for _, n := range info.NetworkSettings.Networks {
+		if n.IPAddress != "" {
+			out = append(out, n.IPAddress)
+		}
+	}
+	return out, nil
+}
+
+// HasVolume diz se um volume já existe.
+func (d *Client) HasVolume(ctx context.Context, name string) (bool, error) {
+	var out struct{ Volumes []struct{ Name string } }
+	f, _ := json.Marshal(map[string][]string{"name": {name}})
+	if err := d.get(ctx, "/volumes?filters="+url.QueryEscape(string(f)), &out); err != nil {
+		return false, err
+	}
+	for _, v := range out.Volumes { // o filtro do Docker aceita parte do nome
+		if v.Name == name {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // Image é uma imagem guardada no disco.
 type Image struct {
 	ID       string `json:"Id"`

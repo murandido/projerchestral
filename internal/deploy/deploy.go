@@ -27,9 +27,18 @@ type Config struct {
 	Socket    string
 	ConfigDir string // DOCKER_CONFIG
 
+	Host         string // endereço da máquina na tailnet
+	TailscaleIP  string // onde abrir as portas dos projetos privados
+	Sites        string // pasta que o Caddy importa, um arquivo por projeto público
+	Caddy        string // container do Caddy
+	ProxyNetwork string // rede em que o Caddy alcança os projetos públicos
+
 	// Trocados nos testes e no demo.
 	RegistryURL string
 	Run         func(ctx context.Context, dir, project string, args ...string) (string, error)
+	Settle      time.Duration // quanto observar depois de subir
+	Dial        func(ctx context.Context, container string, port int) error
+	Lookup      func(ctx context.Context, domain string) error
 }
 
 // Deployer publica uma versão por vez. Quem chama garante isso.
@@ -51,11 +60,13 @@ type cached struct {
 // Job é a última publicação, em andamento ou terminada.
 type Job struct {
 	ID      int    `json:"id"`
+	Kind    string `json:"kind"` // publish ou create
 	Project string `json:"project"`
 	To      string `json:"to"`
 	State   string `json:"state"` // running, ok ou failed
 	Message string `json:"message"`
 	Output  string `json:"output"`
+	URL     string `json:"url,omitempty"`
 }
 
 // Version é uma troca que deu certo.
@@ -79,11 +90,15 @@ type GroupInfo struct {
 type Info struct {
 	Managed bool        `json:"managed"`
 	Reason  string      `json:"reason,omitempty"`
+	URL     string      `json:"url,omitempty"`
 	Groups  []GroupInfo `json:"groups"`
 }
 
 // New cria um Deployer.
 func New(cfg Config, dk *docker.Client) *Deployer {
+	if cfg.Settle == 0 {
+		cfg.Settle = 5 * time.Second
+	}
 	if cfg.RegistryURL == "" {
 		cfg.RegistryURL = "https://" + Registry
 	}
@@ -91,6 +106,12 @@ func New(cfg Config, dk *docker.Client) *Deployer {
 		reg: &registry{http: &http.Client{Timeout: 10 * time.Second}, base: cfg.RegistryURL, configDir: cfg.ConfigDir}}
 	if d.cfg.Run == nil {
 		d.cfg.Run = d.compose
+	}
+	if d.cfg.Dial == nil {
+		d.cfg.Dial = d.dial
+	}
+	if d.cfg.Lookup == nil {
+		d.cfg.Lookup = lookup
 	}
 	return d
 }
@@ -124,7 +145,7 @@ func (d *Deployer) Info(ctx context.Context, project string) Info {
 	if err != nil {
 		return Info{Reason: err.Error(), Groups: []GroupInfo{}}
 	}
-	out := Info{Managed: true, Groups: []GroupInfo{}}
+	out := Info{Managed: true, URL: readURL(dir), Groups: []GroupInfo{}}
 	hist := readHistory(dir)
 	for _, g := range groups(body) {
 		gi := GroupInfo{Group: g, Previous: previous(hist, g), Tags: []string{}}
@@ -198,7 +219,7 @@ func (d *Deployer) Prepare(ctx context.Context, project, owner, from, to string)
 // Begin registra a publicação antes de ela rodar, para a tela já poder acompanhar.
 func (d *Deployer) Begin(p *Plan) Job {
 	d.set(func(j *Job) {
-		*j = Job{ID: j.ID + 1, Project: p.project, To: p.to, State: "running", Message: "Baixando " + p.to}
+		*j = Job{ID: j.ID + 1, Kind: "publish", Project: p.project, To: p.to, State: "running", Message: "Baixando " + p.to}
 	})
 	return d.Job()
 }
@@ -236,10 +257,14 @@ func (d *Deployer) publish(ctx context.Context, p *Plan) (msg, out string, err e
 		return "Sem permissão para gravar o compose.yaml. Nada mudou.", "", err
 	}
 	d.set(func(j *Job) { j.Message = "Subindo " + p.to })
+	before, _ := d.fallen(ctx, p.project)
 	up := []string{"compose", "up", "-d", "--wait", "--wait-timeout", "120"}
 	c, cancel = context.WithTimeout(ctx, 4*time.Minute)
 	out, err = d.cfg.Run(c, p.dir, p.project, up...)
 	cancel()
+	if err == nil {
+		err = d.stays(ctx, p.project, before)
+	}
 	if err != nil {
 		out += "\n" + d.failedLogs(ctx, p.project)
 		d.set(func(j *Job) { j.Message = "A " + p.to + " não subiu. Voltando para a " + p.group.Tag })
@@ -267,13 +292,51 @@ func (d *Deployer) publish(ctx context.Context, p *Plan) (msg, out string, err e
 }
 
 // failedLogs traz o fim do log de quem não ficou saudável, que explica a falha.
+var errFell = errors.New("um container caiu depois de ligar")
+
+// fallen lista os containers do projeto que caíram.
+func (d *Deployer) fallen(ctx context.Context, project string) (ids []string, err error) {
+	list, err := d.dk.List(ctx)
+	for _, ct := range list {
+		bad := ct.State == "restarting" || ct.State == "exited" && !strings.HasPrefix(ct.Status, "Exited (0)")
+		if bad && ct.Labels["com.docker.compose.project"] == project {
+			ids = append(ids, ct.ID)
+		}
+	}
+	return ids, err
+}
+
+// stays observa o projeto por alguns segundos. Sem healthcheck, o Compose dá
+// por pronto um programa que cai logo depois de ligar. O que já estava caído
+// antes não conta.
+func (d *Deployer) stays(ctx context.Context, project string, before []string) error {
+	for end := time.Now().Add(d.cfg.Settle); ; time.Sleep(500 * time.Millisecond) {
+		ids, err := d.fallen(ctx, project)
+		if err != nil {
+			return err
+		}
+		for _, id := range ids {
+			if !slices.Contains(before, id) {
+				return errFell
+			}
+		}
+		if !time.Now().Before(end) {
+			return nil
+		}
+	}
+}
+
 func (d *Deployer) failedLogs(ctx context.Context, project string) string {
+	return d.lastLogs(ctx, project, true)
+}
+
+func (d *Deployer) lastLogs(ctx context.Context, project string, onlyBad bool) string {
 	c, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	var b strings.Builder
 	list, _ := d.dk.Project(c, project)
 	for _, ct := range list {
-		if ct.State == "running" && !strings.Contains(ct.Status, "unhealthy") && !strings.Contains(ct.Status, "starting") {
+		if onlyBad && ct.State == "running" && !strings.Contains(ct.Status, "unhealthy") && !strings.Contains(ct.Status, "starting") {
 			continue
 		}
 		if l, err := d.dk.Logs(c, ct.ID); err == nil && len(l) > 0 {
@@ -346,10 +409,11 @@ func previous(h []Version, g Group) string {
 
 // compose roda o Docker sem passar por um shell e sem repassar as variáveis do painel.
 func (d *Deployer) compose(ctx context.Context, dir, project string, args ...string) (string, error) {
-	if args[0] == "compose" {
+	switch args[0] {
+	case "compose":
 		args = append([]string{"compose", "--ansi", "never", "--progress", "plain", "-p", project}, args[1:]...)
-	} else {
-		args = append([]string{args[0], "--quiet"}, args[1:]...)
+	case "pull":
+		args = append([]string{"pull", "--quiet"}, args[1:]...)
 	}
 	cmd := exec.CommandContext(ctx, "docker", args...)
 	cmd.Dir = dir

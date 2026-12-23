@@ -35,6 +35,17 @@ print("PROJERCHESTRAL_USERS=" + s["User"][str(me["UserID"])]["LoginName"])
   echo "configuração criada em $env"
 fi
 
+# Projetos privados abrem a porta só neste endereço.
+if ! grep -q '^PROJERCHESTRAL_TAILSCALE_IP=' "$env"; then
+  ip=$(tailscale ip -4 | head -n1)
+  [ -n "$ip" ] || die "o Tailscale não informou o IPv4 desta máquina"
+  [ -z "$(tail -c1 "$env")" ] || echo >>"$env"
+  echo "PROJERCHESTRAL_TAILSCALE_IP=$ip" >>"$env"
+fi
+# No boot o Docker pode ligar antes do Tailscale, quando esse endereço ainda não existe.
+echo 'net.ipv4.ip_nonlocal_bind = 1' >/etc/sysctl.d/90-projerchestral.conf
+sysctl -q -p /etc/sysctl.d/90-projerchestral.conf
+
 id projerchestral >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin projerchestral
 # Uma pasta por projeto. O grupo do painel entra em tudo o que for criado aqui.
 [ -d /srv/apps ] || install -d -m 2770 -o "${SUDO_USER:-root}" -g projerchestral /srv/apps

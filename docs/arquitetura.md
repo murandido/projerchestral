@@ -27,7 +27,10 @@ Todas as rotas passam pelas verificações de [seguranca.md](seguranca.md).
 | `POST /api/projects/{projeto}/restart` | Reinicia todos |
 | `GET /api/projects/{projeto}/versions` | Versão atual, anterior e as disponíveis |
 | `POST /api/projects/{projeto}/publish` | Publica. Recebe `{"owner","from","to"}` e responde antes de terminar |
-| `GET /api/job` | Andamento ou resultado da última publicação |
+| `GET /api/options` | O que o cadastro permite nesta máquina |
+| `GET /api/tags?image=` | Versões de uma imagem do GitHub |
+| `POST /api/projects` | Cadastra e sobe um projeto. Responde antes de terminar |
+| `GET /api/job` | Andamento ou resultado do último cadastro ou publicação |
 
 Erros vêm como `{"error": "mensagem"}`.
 

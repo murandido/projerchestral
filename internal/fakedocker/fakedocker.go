@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -16,6 +18,8 @@ import (
 type item struct{ project, name, image, state, health string }
 
 var (
+	imageRE = regexp.MustCompile(`image: (\S+)`)
+
 	mu    sync.Mutex
 	items = []*item{
 		{"caddy", "caddy-1", "caddy:2-alpine", "running", "healthy"},
@@ -31,7 +35,11 @@ func Registry() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /token", func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, `{"token":"demo"}`) })
 	mux.HandleFunc("GET /v2/{owner}/{app}/tags/list", func(w http.ResponseWriter, r *http.Request) {
-		tags := map[string]string{"loja-api": `"1.3.0","1.4.0","1.4.1","1.4.2","1.5.0"`, "agenda": `"2.0.0","2.0.1"`, "notas": `"0.3.0"`}
+		tags := map[string]string{"loja-api": `"1.3.0","1.4.0","1.4.1","1.4.2","1.5.0"`, "agenda": `"2.0.0","2.0.1"`, "notas": `"0.3.0"`, "blog": `"1.0.0","1.1.0"`}
+		if tags[r.PathValue("app")] == "" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
 		fmt.Fprintf(w, `{"tags":[%s]}`, tags[r.PathValue("app")])
 	})
 	return mux
@@ -59,20 +67,30 @@ func Run(_ context.Context, dir, project string, args ...string) (string, error)
 	if args[0] != "compose" || args[1] == "config" {
 		return "", nil
 	}
+	if args[1] == "down" {
+		mu.Lock()
+		defer mu.Unlock()
+		items = slices.DeleteFunc(items, func(i *item) bool { return i.project == project })
+		return "", nil
+	}
 	body, err := os.ReadFile(filepath.Join(dir, "compose.yaml"))
 	if err != nil {
 		return "", err
 	}
-	image := strings.TrimSpace(string(body[strings.LastIndex(string(body), " "):]))
+	image := imageRE.FindStringSubmatch(string(body))[1]
 	if strings.HasSuffix(image, ":1.4.1") {
 		return "Container loja-api-1  Error\ncontainer loja-api-1 is unhealthy", errors.New("exit status 1")
 	}
 	mu.Lock()
 	defer mu.Unlock()
+	found := false
 	for _, i := range items {
 		if i.project == project && strings.HasPrefix(i.image, "ghcr.io/") {
-			i.image, i.state, i.health = image, "running", "healthy"
+			i.image, i.state, i.health, found = image, "running", "healthy", true
 		}
+	}
+	if !found {
+		items = append(items, &item{project, project + "-app-1", image, "running", "healthy"})
 	}
 	return "", nil
 }
@@ -105,6 +123,7 @@ func Handler() http.Handler {
 		}
 		fmt.Fprint(w, "]")
 	})
+	mux.HandleFunc("GET /volumes", func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, `{"Volumes":[]}`) })
 	mux.HandleFunc("GET /images/json", func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, "[]") })
 	mux.HandleFunc("GET /containers/{id}/stats", func(w http.ResponseWriter, r *http.Request) {
 		n := uint64(len(r.PathValue("id")))

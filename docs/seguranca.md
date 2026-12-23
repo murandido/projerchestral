@@ -19,6 +19,9 @@ seu aparelho -> Tailscale -> tailscale serve (HTTPS) -> 127.0.0.1:8088 -> Docker
 | Recusa de pedidos do Tailscale Funnel | Publicação na internet por engano |
 | Política de conteúdo sem script externo ou embutido | Script injetado na página |
 | Ações só em containers de um projeto Compose, com lista fixa de comandos | Uso da API do Docker para outros fins |
+| Cadastro só com imagens do `ghcr.io`, campos conferidos um a um, sem privilégios extras nem pastas da máquina | Usar o formulário para tomar a máquina |
+| Projetos privados só abrem porta em um IP do Tailscale (`100.64.0.0/10`) | Projeto privado aparecer na internet |
+| O Caddy valida a configuração antes de aplicar | Um site novo derrubar os outros |
 | Publicação só em `/srv/apps`, só trocando a versão de uma imagem que já está no `compose.yaml` | Subir outra imagem ou mudar permissões de um container pelo painel |
 
 O serviço roda com usuário próprio e com as restrições do systemd em `deploy/projerchestral.service`. Isso é reforço: o grupo `docker` ainda dá controle da máquina.
@@ -29,4 +32,6 @@ O serviço roda com usuário próprio e com as restrições do systemd em `deplo
 - **Conta do Tailscale invadida.** Use verificação em duas etapas no provedor de login.
 - **Programas locais na VPS.** Um processo na própria máquina, ou um container com `network_mode: host`, alcança o loopback e pode forjar o cabeçalho de usuário.
 - **Imagem adulterada.** O painel publica o que estiver no registro com aquela versão. Proteja a conta do GitHub.
+- **Variáveis dos projetos.** Ficam em texto puro em `/srv/apps/NOME/app.env`, legível pelo dono da pasta, pelo painel e pelo root. O painel não as mostra de volta nem as registra em log.
+- **Projetos privados não têm login.** Qualquer aparelho da tailnet abre a porta deles, inclusive de alguém com quem você compartilhe a máquina.
 - **Segredos nos logs.** O painel mostra o log como o programa escreveu.

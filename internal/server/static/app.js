@@ -178,12 +178,13 @@ let shape = '';
 function drawDetail() {
   const p = state.projects.find(x => x.name === picked?.project);
   $('detail').hidden = !p;
-  if (!p) return;
+  if (!p) return drawNew();
   const c = p.containers.find(x => x.name === picked.name);
   $('d-info').textContent = `${image(c.image)}, ${health(c)[1].toLowerCase()}`;
   $('d-info').title = c.image;
   const up = p.containers.filter(running).length;
   const actions = !up ? ['start'] : up < p.containers.length ? ['start', 'restart', 'stop'] : ['restart', 'stop'];
+  drawNew();
   drawVersion(p.name);
   const v = versions.of === p.name ? versions.info : null, fresh = v?.groups.find(g => g.newer);
   const next = JSON.stringify([picked, actions, busy, p.containers.map(x => x.name), v]);
@@ -216,11 +217,14 @@ async function readVersions(project) {
 function drawVersion(project) {
   const v = versions.of === project ? versions.info : null, line = $('d-version');
   line.hidden = !v;
+  const link = $('d-url').firstChild;
+  $('d-url').hidden = !v?.url;
+  if (v?.url && link.textContent !== v.url) { link.href = v.url; link.textContent = v.url; }
   if (v) {
     const failed = v.groups.find(g => g.error);
     line.textContent = v.reason ? `Publicação desligada: ${v.reason}.` : `Versão ${v.groups.map(g => g.tag).join(' e ')}` + (failed ? `. Não consegui ver as novas: ${failed.error}.` : v.groups.some(g => g.newer) ? '. Há uma mais nova.' : ', a mais nova.');
   }
-  const mine = job.id && job.project === project && !job.closed;
+  const mine = job.id && job.kind === 'publish' && job.project === project && !job.closed;
   $('d-job').hidden = !mine;
   if (mine) {
     $('d-job').className = 'job ' + job.state;
@@ -276,6 +280,7 @@ async function publish(project, group, to) {
 }
 // A publicação roda na VPS. Fechar ou recarregar a página não a interrompe.
 async function follow() {
+  const created = job.kind === 'create' && job.project;
   while (job.state === 'running') {
     await new Promise(r => setTimeout(r, 1200));
     try { job = await (await call('/api/job')).json(); } catch { /* tenta de novo */ }
@@ -283,6 +288,10 @@ async function follow() {
   }
   busy = null;
   await load();
+  if (created && job.state === 'ok') {
+    $('new-form').reset();
+    if (state.projects.some(p => p.name === created)) { pick({ project: created, name: worstOf(state.projects.find(p => p.name === created)).name }); draw(); }
+  }
   if (versions.of === job.project) readVersions(job.project);
   readLogs();
 }
@@ -291,8 +300,73 @@ async function follow() {
   if (job.state !== 'running') { job.closed = true; return; }
   busy = { project: job.project, action: 'publish' };
   if (state) draw();
+  drawNew();
   follow();
 })();
+
+/* ---------- Novo projeto ---------- */
+
+const form = $('new-form'), f = form.elements;
+let options = {};
+(async () => {
+  try { options = await (await call('/api/options')).json(); } catch { return; }
+  $('add').hidden = !options.create;
+  for (const r of f.access) if (r.value !== 'none' && !options[r.value]) { r.disabled = true; r.nextSibling.textContent += ' (não configurado)'; }
+  access();
+})();
+function access() {
+  if (!f.access.value) [...f.access].find(r => !r.disabled).checked = true;
+  const a = f.access.value;
+  $('new-domain').hidden = !(f.domain.required = a === 'public');
+  $('new-port').hidden = !(f.port.required = a !== 'none');
+}
+for (const r of f.access) r.onchange = access;
+$('add').onclick = $('new-fix').onclick = () => { access(); $('new-err').textContent = ''; $('new').showModal(); };
+$('new-no').onclick = () => $('new').close();
+$('new-close').onclick = () => { job.closed = true; drawNew(); };
+// Preencher a imagem já traz as versões e sugere o nome.
+f.image.onchange = async () => {
+  const m = f.image.value.trim().replace(/^https?:\/\//, '').toLowerCase().match(/^([^:]+)(?::(.+))?$/);
+  if (!m) return;
+  const image = f.image.value = m[1];
+  if (m[2]) f.tag.value = m[2];
+  f.name.value ||= image.split('/').pop().replace(/[^a-z0-9_-]/g, '-');
+  $('new-hint').textContent = 'Procurando versões';
+  try {
+    const tags = await (await call('/api/tags?image=' + encodeURIComponent(image))).json();
+    if (f.image.value !== image) return;
+    $('new-tags').replaceChildren(...tags.map(t => el('option', { value: t })));
+    if (!m[2]) f.tag.value = tags[0] || '';
+    $('new-hint').textContent = tags.length ? `Mais nova: ${tags[0]}.` : 'Nenhuma versão numerada. Digite a que quer usar.';
+  } catch (e) { if (f.image.value === image) $('new-hint').textContent = e.message; }
+};
+form.onsubmit = async e => {
+  e.preventDefault();
+  if (busy) { $('new-err').textContent = 'Outra ação está em andamento.'; return; }
+  const v = Object.fromEntries(new FormData(form)), text = k => v[k].trim();
+  busy = { project: text('name'), action: 'publish' };
+  $('new-yes').disabled = true;
+  try {
+    job = await (await call('/api/projects', { method: 'POST', headers: { 'X-Projerchestral': '1' }, body: JSON.stringify({ name: text('name'), image: text('image'), tag: text('tag'), access: v.access, domain: v.access === 'public' ? text('domain') : '', port: v.access === 'none' ? 0 : +v.port, data: text('data'), memory: +v.memory, env: v.env }) })).json();
+    $('new').close();
+    draw();
+    follow();
+  } catch (err) {
+    busy = null;
+    $('new-err').textContent = err.message;
+  }
+  $('new-yes').disabled = false;
+};
+function drawNew() {
+  const on = job.kind === 'create' && !job.closed;
+  $('new-job').hidden = !on;
+  if (!on) return;
+  $('new-job').className = 'job ' + job.state;
+  if ($('new-text').textContent !== job.message) $('new-text').textContent = job.message;
+  if ($('new-out').textContent !== job.output) $('new-out').textContent = job.output;
+  $('new-fix').hidden = job.state !== 'failed' || !f.image.value;
+  $('new-close').hidden = job.state === 'running';
+}
 
 // Em tela estreita o projeto abre por cima da lista, e o voltar do celular fecha.
 const narrow = matchMedia('(max-width:900px)');
