@@ -1,6 +1,6 @@
 name: Release
 
-# Crie uma tag, como v0.1.0, para gerar os binários.
+# Crie uma tag, como v0.1.0, ou uma release pela página do GitHub.
 on:
   push:
     tags: ["v*"]
@@ -20,6 +20,10 @@ jobs:
       - run: make check
       - run: make build-arm64 build-amd64 VERSION="$GITHUB_REF_NAME"
       - run: cd dist && sha256sum projerchestral-* > SHA256SUMS
-      - run: gh release create "$GITHUB_REF_NAME" dist/* --generate-notes
+      # A release pode já existir, quando a tag é criada pela página do GitHub.
+      - run: |
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 ||
+            gh release create "$GITHUB_REF_NAME" --generate-notes
+          gh release upload "$GITHUB_REF_NAME" dist/* --clobber
         env:
           GH_TOKEN: ${{ github.token }}

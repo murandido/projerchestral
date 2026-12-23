@@ -8,7 +8,7 @@
 
 ## Instalar
 
-Compile, ou baixe o binário de uma release:
+Compile, ou baixe o binário e o `SHA256SUMS` de uma [release](https://github.com/murandido/projerchestral/releases):
 
 ```bash
 make build-arm64
