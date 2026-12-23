@@ -2,24 +2,83 @@
 package fakedocker
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 )
 
 type item struct{ project, name, image, state, health string }
 
-// Handler devolve um Docker de mentira com projetos de exemplo.
-func Handler() http.Handler {
-	var mu sync.Mutex
-	items := []*item{
+var (
+	mu    sync.Mutex
+	items = []*item{
 		{"caddy", "caddy-1", "caddy:2-alpine", "running", "healthy"},
 		{"loja", "loja-api-1", "ghcr.io/exemplo/loja-api:1.4.2", "running", "healthy"},
 		{"loja", "loja-db-1", "postgres:16-alpine", "running", "healthy"},
 		{"notas", "notas-web-1", "ghcr.io/exemplo/notas:0.3.0", "exited", "healthy"},
 		{"agenda", "agenda-web-1", "ghcr.io/exemplo/agenda:2.0.1", "running", "unhealthy"},
 	}
+)
+
+// Registry imita a lista de versões do ghcr.io.
+func Registry() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /token", func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, `{"token":"demo"}`) })
+	mux.HandleFunc("GET /v2/{owner}/{app}/tags/list", func(w http.ResponseWriter, r *http.Request) {
+		tags := map[string]string{"loja-api": `"1.3.0","1.4.0","1.4.1","1.4.2","1.5.0"`, "agenda": `"2.0.0","2.0.1"`, "notas": `"0.3.0"`}
+		fmt.Fprintf(w, `{"tags":[%s]}`, tags[r.PathValue("app")])
+	})
+	return mux
+}
+
+// Apps escreve em dir as pastas dos projetos de exemplo.
+func Apps(dir string) error {
+	for _, i := range items {
+		if !strings.HasPrefix(i.image, "ghcr.io/") {
+			continue
+		}
+		if err := os.MkdirAll(filepath.Join(dir, i.project), 0o700); err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(dir, i.project, "compose.yaml"), []byte("services:\n  app:\n    image: "+i.image+"\n"), 0o600); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Run finge o comando docker. A versão 1.4.1 nunca sobe, para mostrar a volta automática.
+func Run(_ context.Context, dir, project string, args ...string) (string, error) {
+	time.Sleep(1500 * time.Millisecond)
+	if args[0] != "compose" || args[1] == "config" {
+		return "", nil
+	}
+	body, err := os.ReadFile(filepath.Join(dir, "compose.yaml"))
+	if err != nil {
+		return "", err
+	}
+	image := strings.TrimSpace(string(body[strings.LastIndex(string(body), " "):]))
+	if strings.HasSuffix(image, ":1.4.1") {
+		return "Container loja-api-1  Error\ncontainer loja-api-1 is unhealthy", errors.New("exit status 1")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	for _, i := range items {
+		if i.project == project && strings.HasPrefix(i.image, "ghcr.io/") {
+			i.image, i.state, i.health = image, "running", "healthy"
+		}
+	}
+	return "", nil
+}
+
+// Handler devolve um Docker de mentira com projetos de exemplo.
+func Handler() http.Handler {
 	find := func(r *http.Request) *item {
 		for _, i := range items {
 			if i.name == r.PathValue("id") {
@@ -46,6 +105,7 @@ func Handler() http.Handler {
 		}
 		fmt.Fprint(w, "]")
 	})
+	mux.HandleFunc("GET /images/json", func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, "[]") })
 	mux.HandleFunc("GET /containers/{id}/stats", func(w http.ResponseWriter, r *http.Request) {
 		n := uint64(len(r.PathValue("id")))
 		fmt.Fprintf(w, `{"cpu_stats":{"cpu_usage":{"total_usage":%d}},"memory_stats":{"usage":%d}}`,

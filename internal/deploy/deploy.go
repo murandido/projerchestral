@@ -1,0 +1,362 @@
+package deploy
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/murandido/projerchestral/internal/docker"
+)
+
+const historyFile = ".versoes.json"
+
+// Config diz onde ficam os projetos e o login do registro.
+type Config struct {
+	Dir       string // uma pasta por projeto; vazio desliga a publicação
+	Socket    string
+	ConfigDir string // DOCKER_CONFIG
+
+	// Trocados nos testes e no demo.
+	RegistryURL string
+	Run         func(ctx context.Context, dir, project string, args ...string) (string, error)
+}
+
+// Deployer publica uma versão por vez. Quem chama garante isso.
+type Deployer struct {
+	cfg Config
+	dk  *docker.Client
+	reg *registry
+
+	mu    sync.Mutex
+	job   Job
+	cache map[string]cached
+}
+
+type cached struct {
+	tags []string
+	at   time.Time
+}
+
+// Job é a última publicação, em andamento ou terminada.
+type Job struct {
+	ID      int    `json:"id"`
+	Project string `json:"project"`
+	To      string `json:"to"`
+	State   string `json:"state"` // running, ok ou failed
+	Message string `json:"message"`
+	Output  string `json:"output"`
+}
+
+// Version é uma troca que deu certo.
+type Version struct {
+	Owner string    `json:"owner"`
+	From  string    `json:"from"`
+	To    string    `json:"to"`
+	At    time.Time `json:"at"`
+}
+
+// GroupInfo é o que a tela mostra de cada grupo de imagens.
+type GroupInfo struct {
+	Group
+	Tags     []string `json:"tags"`
+	Newer    string   `json:"newer"`
+	Previous string   `json:"previous"`
+	Error    string   `json:"error,omitempty"`
+}
+
+// Info descreve o que dá para publicar em um projeto.
+type Info struct {
+	Managed bool        `json:"managed"`
+	Reason  string      `json:"reason,omitempty"`
+	Groups  []GroupInfo `json:"groups"`
+}
+
+// New cria um Deployer.
+func New(cfg Config, dk *docker.Client) *Deployer {
+	if cfg.RegistryURL == "" {
+		cfg.RegistryURL = "https://" + Registry
+	}
+	d := &Deployer{cfg: cfg, dk: dk, cache: map[string]cached{},
+		reg: &registry{http: &http.Client{Timeout: 10 * time.Second}, base: cfg.RegistryURL, configDir: cfg.ConfigDir}}
+	if d.cfg.Run == nil {
+		d.cfg.Run = d.compose
+	}
+	return d
+}
+
+// open confere se o projeto é gerenciado e lê o que ele usa hoje.
+func (d *Deployer) open(ctx context.Context, project string) (dir, path string, body []byte, err error) {
+	dir, ok := d.dir(project)
+	if !ok {
+		return "", "", nil, errors.New("ele fica fora da pasta do painel")
+	}
+	list, err := d.dk.Project(ctx, project)
+	if err != nil {
+		return "", "", nil, errors.New("o Docker não respondeu")
+	}
+	// Um projeto de mesmo nome em outra pasta seria substituído sem querer.
+	for _, c := range list {
+		if w := c.Labels["com.docker.compose.project.working_dir"]; w != "" && filepath.Clean(w) != dir {
+			return "", "", nil, errors.New("o que está no ar veio de outra pasta")
+		}
+	}
+	path, body, err = readCompose(dir)
+	if errors.Is(err, os.ErrPermission) {
+		err = errors.New("o painel não tem permissão para ler o compose.yaml")
+	}
+	return dir, path, body, err
+}
+
+// Info lista as versões disponíveis. A consulta ao GitHub vale por 2 minutos.
+func (d *Deployer) Info(ctx context.Context, project string) Info {
+	dir, _, body, err := d.open(ctx, project)
+	if err != nil {
+		return Info{Reason: err.Error(), Groups: []GroupInfo{}}
+	}
+	out := Info{Managed: true, Groups: []GroupInfo{}}
+	hist := readHistory(dir)
+	for _, g := range groups(body) {
+		gi := GroupInfo{Group: g, Previous: previous(hist, g), Tags: []string{}}
+		if tags, err := d.tags(ctx, g.Repos); err != nil {
+			gi.Error = err.Error()
+		} else {
+			gi.Tags, gi.Newer = tags, newer(tags, g.Tag)
+		}
+		out.Groups = append(out.Groups, gi)
+	}
+	if len(out.Groups) == 0 {
+		out.Reason = "nenhuma imagem do ghcr.io com versão escrita no compose.yaml"
+	}
+	return out
+}
+
+func (d *Deployer) tags(ctx context.Context, repos []string) ([]string, error) {
+	key := strings.Join(repos, " ")
+	d.mu.Lock()
+	c, ok := d.cache[key]
+	d.mu.Unlock()
+	if ok && time.Since(c.at) < 2*time.Minute {
+		return c.tags, nil
+	}
+	tags, err := d.reg.tags(ctx, repos)
+	if err != nil {
+		return nil, err
+	}
+	if tags == nil {
+		tags = []string{}
+	}
+	d.mu.Lock()
+	d.cache[key] = cached{tags, time.Now()}
+	d.mu.Unlock()
+	return tags, nil
+}
+
+// Job devolve uma cópia da última publicação.
+func (d *Deployer) Job() Job { d.mu.Lock(); defer d.mu.Unlock(); return d.job }
+
+func (d *Deployer) set(f func(*Job)) { d.mu.Lock(); f(&d.job); d.mu.Unlock() }
+
+// Plan é uma publicação já conferida.
+type Plan struct {
+	project, dir, path string
+	old, new           []byte
+	group              Group
+	to                 string
+}
+
+// Prepare confere o pedido antes de mexer em qualquer coisa.
+func (d *Deployer) Prepare(ctx context.Context, project, owner, from, to string) (*Plan, error) {
+	dir, path, body, err := d.open(ctx, project)
+	if err != nil {
+		return nil, err
+	}
+	if !tagRE.MatchString(to) {
+		return nil, errors.New("versão inválida")
+	}
+	i := slices.IndexFunc(groups(body), func(g Group) bool { return g.Owner == owner && g.Tag == from })
+	if i < 0 {
+		return nil, errors.New("a versão atual mudou; recarregue a página")
+	}
+	if from == to {
+		return nil, errors.New("essa versão já está em uso")
+	}
+	g := groups(body)[i]
+	return &Plan{project, dir, path, body, retag(body, g, to), g, to}, nil
+}
+
+// Begin registra a publicação antes de ela rodar, para a tela já poder acompanhar.
+func (d *Deployer) Begin(p *Plan) Job {
+	d.set(func(j *Job) {
+		*j = Job{ID: j.ID + 1, Project: p.project, To: p.to, State: "running", Message: "Baixando " + p.to}
+	})
+	return d.Job()
+}
+
+// Publish baixa a versão, sobe e confere. Se ela não subir, volta para a anterior.
+func (d *Deployer) Publish(ctx context.Context, p *Plan) {
+	msg, out, err := d.publish(ctx, p)
+	state := "ok"
+	if err != nil {
+		state = "failed"
+		log.Printf("publicação projeto=%q versão=%q falhou: %v", p.project, p.to, err)
+	}
+	d.set(func(j *Job) { j.State, j.Message, j.Output = state, msg, lastLines(out, 25) })
+}
+
+func (d *Deployer) publish(ctx context.Context, p *Plan) (msg, out string, err error) {
+	// Pega erro no arquivo ou .env sem permissão enquanto nada mudou ainda.
+	c, cancel := context.WithTimeout(ctx, time.Minute)
+	out, err = d.cfg.Run(c, p.dir, p.project, "compose", "config", "--quiet")
+	cancel()
+	if err != nil {
+		return "O Compose não aceitou os arquivos do projeto. Nada mudou.", out, err
+	}
+	// Baixa antes de tocar no arquivo: se falhar, nada mudou.
+	for _, repo := range p.group.Repos {
+		c, cancel := context.WithTimeout(ctx, 15*time.Minute)
+		o, err := d.cfg.Run(c, p.dir, p.project, "pull", repo+":"+p.to)
+		cancel()
+		if err != nil {
+			return fmt.Sprintf("Não consegui baixar a %s. Nada mudou.", p.to), o, err
+		}
+	}
+	if err := os.WriteFile(p.path, p.new, 0o640); err != nil {
+		os.WriteFile(p.path, p.old, 0o640)
+		return "Sem permissão para gravar o compose.yaml. Nada mudou.", "", err
+	}
+	d.set(func(j *Job) { j.Message = "Subindo " + p.to })
+	up := []string{"compose", "up", "-d", "--wait", "--wait-timeout", "120"}
+	c, cancel = context.WithTimeout(ctx, 4*time.Minute)
+	out, err = d.cfg.Run(c, p.dir, p.project, up...)
+	cancel()
+	if err != nil {
+		out += "\n" + d.failedLogs(ctx, p.project)
+		d.set(func(j *Job) { j.Message = "A " + p.to + " não subiu. Voltando para a " + p.group.Tag })
+		if werr := os.WriteFile(p.path, p.old, 0o640); werr != nil {
+			return "A " + p.to + " não subiu e não consegui restaurar o compose.yaml.", out, errors.Join(err, werr)
+		}
+		c, cancel := context.WithTimeout(ctx, 4*time.Minute)
+		defer cancel()
+		if o, rerr := d.cfg.Run(c, p.dir, p.project, up...); rerr != nil {
+			return fmt.Sprintf("A %s não subiu, e a %s também não voltou.", p.to, p.group.Tag), out + "\n" + o, errors.Join(err, rerr)
+		}
+		return fmt.Sprintf("A %s não subiu. A %s voltou ao ar.", p.to, p.group.Tag), out, err
+	}
+	addHistory(p.dir, Version{p.group.Owner, p.group.Tag, p.to, time.Now().UTC().Truncate(time.Second)})
+	d.set(func(j *Job) { j.Message = "Apagando versões antigas" })
+	n, freed := d.prune(ctx, p)
+	msg = fmt.Sprintf("%s publicada.", p.to)
+	if n > 0 {
+		msg += fmt.Sprintf(" %d imagens antigas apagadas, até %d MB liberados.", n, freed/1_000_000)
+		if n == 1 {
+			msg = fmt.Sprintf("%s publicada. 1 imagem antiga apagada, até %d MB liberados.", p.to, freed/1_000_000)
+		}
+	}
+	return msg, "", nil
+}
+
+// failedLogs traz o fim do log de quem não ficou saudável, que explica a falha.
+func (d *Deployer) failedLogs(ctx context.Context, project string) string {
+	c, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	var b strings.Builder
+	list, _ := d.dk.Project(c, project)
+	for _, ct := range list {
+		if ct.State == "running" && !strings.Contains(ct.Status, "unhealthy") && !strings.Contains(ct.Status, "starting") {
+			continue
+		}
+		if l, err := d.dk.Logs(c, ct.ID); err == nil && len(l) > 0 {
+			fmt.Fprintf(&b, "Log de %s:\n%s\n", ct.Name(), lastLines(string(l), 10))
+		}
+	}
+	return b.String()
+}
+
+// prune apaga as versões antigas das imagens trocadas. Ficam a atual, a anterior e as que estão em uso.
+func (d *Deployer) prune(ctx context.Context, p *Plan) (n int, freed int64) {
+	c, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	for _, repo := range p.group.Repos {
+		list, err := d.dk.Images(c, repo)
+		if err != nil {
+			log.Printf("limpeza %s: %v", repo, err)
+			continue
+		}
+		for _, im := range list {
+			keep := slices.ContainsFunc(im.RepoTags, func(t string) bool {
+				return t == repo+":"+p.to || t == repo+":"+p.group.Tag || !strings.HasPrefix(t, repo+":")
+			})
+			if keep {
+				continue
+			}
+			names := im.RepoTags
+			if len(names) == 0 {
+				names = []string{im.ID}
+			}
+			gone := true
+			for _, name := range names {
+				// Sem força: o Docker recusa apagar imagem usada por algum container.
+				if err := d.dk.RemoveImage(c, name); err != nil {
+					gone = false
+				}
+			}
+			if gone {
+				n++
+				freed += im.Size
+			}
+		}
+	}
+	return n, freed
+}
+
+func readHistory(dir string) (h []Version) {
+	if b, err := os.ReadFile(filepath.Join(dir, historyFile)); err == nil {
+		json.Unmarshal(b, &h)
+	}
+	return h
+}
+
+func addHistory(dir string, v Version) {
+	h := append(readHistory(dir), v)
+	b, _ := json.MarshalIndent(h[max(0, len(h)-20):], "", "  ")
+	if err := os.WriteFile(filepath.Join(dir, historyFile), append(b, '\n'), 0o640); err != nil {
+		log.Printf("histórico: %v", err)
+	}
+}
+
+func previous(h []Version, g Group) string {
+	for _, v := range slices.Backward(h) {
+		if v.Owner == g.Owner && v.To == g.Tag {
+			return v.From
+		}
+	}
+	return ""
+}
+
+// compose roda o Docker sem passar por um shell e sem repassar as variáveis do painel.
+func (d *Deployer) compose(ctx context.Context, dir, project string, args ...string) (string, error) {
+	if args[0] == "compose" {
+		args = append([]string{"compose", "--ansi", "never", "--progress", "plain", "-p", project}, args[1:]...)
+	} else {
+		args = append([]string{args[0], "--quiet"}, args[1:]...)
+	}
+	cmd := exec.CommandContext(ctx, "docker", args...)
+	cmd.Dir = dir
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + d.cfg.ConfigDir, "DOCKER_CONFIG=" + d.cfg.ConfigDir, "DOCKER_HOST=unix://" + d.cfg.Socket}
+	cmd.WaitDelay = 5 * time.Second
+	var b bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &b, &b
+	err := cmd.Run()
+	return b.String(), err
+}

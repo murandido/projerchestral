@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/murandido/projerchestral/internal/deploy"
 	"github.com/murandido/projerchestral/internal/docker"
 	"github.com/murandido/projerchestral/internal/monitor"
 )
@@ -30,13 +31,14 @@ type server struct {
 	cfg Config
 	dk  *docker.Client
 	col *monitor.Collector
+	dep *deploy.Deployer
 	act chan struct{} // uma ação por vez
 }
 
 // New monta o painel já protegido pelas regras de acesso.
 func New(cfg Config) http.Handler {
 	d := docker.New(cfg.Socket)
-	s := &server{cfg: cfg, dk: d, col: monitor.New(d), act: make(chan struct{}, 1)}
+	s := &server{cfg: cfg, dk: d, col: monitor.New(d), dep: deploy.New(cfg.Deploy, d), act: make(chan struct{}, 1)}
 	return s.guard(s.routes())
 }
 
@@ -45,6 +47,9 @@ func (s *server) routes() http.Handler {
 	mux.Handle("GET /", http.FileServerFS(assets()))
 	mux.HandleFunc("GET /api/state", s.state)
 	mux.HandleFunc("GET /api/projects/{project}/logs/{container}", s.logs)
+	mux.HandleFunc("GET /api/projects/{project}/versions", s.versions)
+	mux.HandleFunc("GET /api/job", func(w http.ResponseWriter, r *http.Request) { reply(w, http.StatusOK, s.dep.Job()) })
+	mux.HandleFunc("POST /api/projects/{project}/publish", s.publish)
 	mux.HandleFunc("POST /api/projects/{project}/{action}", s.action)
 	return mux
 }
@@ -124,6 +129,43 @@ func (s *server) action(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	reply(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *server) versions(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	reply(w, http.StatusOK, s.dep.Info(ctx, r.PathValue("project")))
+}
+
+// publish responde logo e segue em segundo plano. A tela acompanha por /api/job.
+func (s *server) publish(w http.ResponseWriter, r *http.Request) {
+	var in struct{ Owner, From, To string }
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2<<10)).Decode(&in); err != nil {
+		fail(w, http.StatusBadRequest, "pedido inválido")
+		return
+	}
+	select {
+	case s.act <- struct{}{}:
+	default:
+		fail(w, http.StatusConflict, "outra ação está em andamento")
+		return
+	}
+	ctx := context.WithoutCancel(r.Context())
+	check, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	plan, err := s.dep.Prepare(check, r.PathValue("project"), in.Owner, in.From, in.To)
+	if err != nil {
+		<-s.act
+		fail(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	log.Printf("ação=publicar projeto=%q imagem=%q de=%q para=%q usuário=%q", r.PathValue("project"), in.Owner, in.From, in.To, r.Header.Get("Tailscale-User-Login"))
+	started := s.dep.Begin(plan)
+	go func() {
+		defer func() { s.col.Expire(); <-s.act }()
+		s.dep.Publish(ctx, plan)
+	}()
+	reply(w, http.StatusAccepted, started)
 }
 
 func reply(w http.ResponseWriter, code int, v any) {

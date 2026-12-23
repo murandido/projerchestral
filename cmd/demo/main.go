@@ -6,9 +6,11 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 
+	"github.com/murandido/projerchestral/internal/deploy"
 	"github.com/murandido/projerchestral/internal/fakedocker"
 	"github.com/murandido/projerchestral/internal/server"
 )
@@ -25,8 +27,15 @@ func main() {
 	}
 	go http.Serve(l, fakedocker.Handler())
 
+	apps := filepath.Join(dir, "apps")
+	if err := fakedocker.Apps(apps); err != nil {
+		log.Fatal(err)
+	}
+	reg := httptest.NewServer(fakedocker.Registry())
+
 	const host, user = "demo.ts.net", "demo@exemplo.com"
-	app := server.New(server.Config{Host: host, Users: map[string]bool{user: true}, Socket: sock})
+	app := server.New(server.Config{Host: host, Users: map[string]bool{user: true}, Socket: sock,
+		Deploy: deploy.Config{Dir: apps, Socket: sock, ConfigDir: dir, RegistryURL: reg.URL, Run: fakedocker.Run}})
 	log.Print("demo em http://localhost:8090")
 	log.Fatal(http.ListenAndServe("127.0.0.1:8090", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r.Host = host

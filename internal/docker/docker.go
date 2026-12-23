@@ -101,6 +101,28 @@ func (d *Client) Act(ctx context.Context, id, action string) error {
 	return res.Body.Close()
 }
 
+// Image é uma imagem guardada no disco.
+type Image struct {
+	ID       string `json:"Id"`
+	RepoTags []string
+	Size     int64
+}
+
+// Images lista as imagens de um repositório, inclusive as que perderam a versão.
+func (d *Client) Images(ctx context.Context, repo string) (out []Image, err error) {
+	f, _ := json.Marshal(map[string][]string{"reference": {repo}})
+	return out, d.get(ctx, "/images/json?filters="+url.QueryEscape(string(f)), &out)
+}
+
+// RemoveImage apaga uma imagem que não esteja em uso.
+func (d *Client) RemoveImage(ctx context.Context, name string) error {
+	res, err := d.do(ctx, http.MethodDelete, "/images/"+(&url.URL{Path: name}).EscapedPath())
+	if err != nil {
+		return err
+	}
+	return res.Body.Close()
+}
+
 // Stats traz só os campos que o painel usa.
 type Stats struct {
 	CPU struct {

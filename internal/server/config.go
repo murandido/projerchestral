@@ -5,6 +5,8 @@ import (
 	"net"
 	"os"
 	"strings"
+
+	"github.com/murandido/projerchestral/internal/deploy"
 )
 
 // Config vem só de variáveis de ambiente. Veja deploy/projerchestral.env.example.
@@ -13,6 +15,7 @@ type Config struct {
 	Host   string // vps.nome-da-tailnet.ts.net
 	Users  map[string]bool
 	Socket string
+	Deploy deploy.Config
 }
 
 // LoadConfig lê e valida o ambiente.
@@ -28,6 +31,11 @@ func LoadConfig() (Config, error) {
 		Host:   strings.ToLower(get("PROJERCHESTRAL_HOST", "")),
 		Socket: get("PROJERCHESTRAL_DOCKER_SOCKET", "/var/run/docker.sock"),
 		Users:  map[string]bool{},
+	}
+	c.Deploy = deploy.Config{
+		Dir:       get("PROJERCHESTRAL_APPS", "/srv/apps"),
+		Socket:    c.Socket,
+		ConfigDir: get("STATE_DIRECTORY", "/var/lib/projerchestral"),
 	}
 	for _, u := range strings.Split(get("PROJERCHESTRAL_USERS", ""), ",") {
 		if u = strings.ToLower(strings.TrimSpace(u)); u != "" {

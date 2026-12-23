@@ -105,6 +105,8 @@ function drawHost(h) {
 /* ---------- Lista ---------- */
 
 let state = null, busy = null, okAt = 0;
+let versions = { of: '', info: null };
+let job = { id: 0 };
 let picked = null; // { project, name } do container aberto ao lado
 const rows = new Map(); // chave -> linha, para só trocar o texto a cada leitura
 
@@ -182,13 +184,16 @@ function drawDetail() {
   $('d-info').title = c.image;
   const up = p.containers.filter(running).length;
   const actions = !up ? ['start'] : up < p.containers.length ? ['start', 'restart', 'stop'] : ['restart', 'stop'];
-  const next = JSON.stringify([picked, actions, busy, p.containers.map(x => x.name)]);
+  drawVersion(p.name);
+  const v = versions.of === p.name ? versions.info : null, fresh = v?.groups.find(g => g.newer);
+  const next = JSON.stringify([picked, actions, busy, p.containers.map(x => x.name), v]);
   if (next === shape) return;
   shape = next;
   $('d-name').textContent = p.name;
   const focused = document.activeElement?.closest('#d-acts, #d-tabs') ? document.activeElement.dataset.key : null;
   const button = (key, text, props) => { const b = el('button', { textContent: text, ...props }); b.dataset.key = key; return b; };
-  $('d-acts').replaceChildren(...actions.map((a, i) => button(a, busy?.project === p.name && busy.action === a ? VERBS[a].doing : VERBS[a].label, { className: i ? '' : 'main-btn', disabled: !!busy, onclick: () => act(p.name, a) })));
+  const publish = v?.groups.length ? [button('publish', fresh ? `Publicar ${fresh.newer}` : 'Trocar versão', { className: fresh ? 'main-btn' : '', disabled: !!busy, onclick: () => choose(p.name, v) })] : [];
+  $('d-acts').replaceChildren(...fresh ? publish : [], ...actions.map((a, i) => button(a, busy?.project === p.name && busy.action === a ? VERBS[a].doing : VERBS[a].label, { className: i || fresh ? '' : 'main-btn', disabled: !!busy, onclick: () => act(p.name, a) })), ...fresh ? [] : publish);
   $('d-tabs').replaceChildren(...p.containers.length > 1 ? p.containers.map(x => {
     const b = button('tab ' + x.name, x.name, { onclick: () => { pick({ project: p.name, name: x.name }); draw(); } });
     b.setAttribute('aria-pressed', x.name === picked.name);
@@ -196,6 +201,98 @@ function drawDetail() {
   }) : []);
   if (focused) document.querySelector(`#detail [data-key="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
 }
+
+/* ---------- Versões ---------- */
+
+async function readVersions(project) {
+  if (versions.of !== project) versions = { of: project, info: null };
+  try {
+    const info = await (await call(api(project, 'versions'))).json();
+    if (versions.of !== project) return;
+    versions.info = info;
+  } catch { return; } // sem a lista, o resto do painel continua valendo
+  if (state) drawDetail();
+}
+function drawVersion(project) {
+  const v = versions.of === project ? versions.info : null, line = $('d-version');
+  line.hidden = !v;
+  if (v) {
+    const failed = v.groups.find(g => g.error);
+    line.textContent = v.reason ? `Publicação desligada: ${v.reason}.` : `Versão ${v.groups.map(g => g.tag).join(' e ')}` + (failed ? `. Não consegui ver as novas: ${failed.error}.` : v.groups.some(g => g.newer) ? '. Há uma mais nova.' : ', a mais nova.');
+  }
+  const mine = job.id && job.project === project && !job.closed;
+  $('d-job').hidden = !mine;
+  if (mine) {
+    $('d-job').className = 'job ' + job.state;
+    if ($('job-text').textContent !== job.message) $('job-text').textContent = job.message;
+    if ($('job-out').textContent !== job.output) $('job-out').textContent = job.output;
+  }
+}
+function choose(project, info) {
+  let group = info.groups.find(g => g.newer) || info.groups[0];
+  const chosen = () => $('pub-other').value.trim() || $('pub-list').querySelector(':checked')?.value || '';
+  const label = () => {
+    const to = chosen(), ok = /^\w[\w.-]{0,127}$/.test(to) && to !== group.tag;
+    $('pub-yes').textContent = to ? `Publicar ${to}` : 'Publicar';
+    $('pub-yes').disabled = !ok;
+  };
+  const fill = () => {
+    const names = group.repos.map(r => r.split('/').pop());
+    $('pub-text').textContent = `${names.length > 1 ? 'Imagens' : 'Imagem'} ${names.join(', ')}, hoje na ${group.tag}.`;
+    const tags = [...group.tags];
+    for (const t of [group.previous, group.tag]) if (t && !tags.includes(t)) tags.push(t);
+    $('pub-list').replaceChildren(...tags.map(t => el('label', {},
+      el('input', { type: 'radio', name: 'tag', value: t, disabled: t === group.tag, checked: t === group.newer, onchange: () => { $('pub-other').value = ''; label(); } }), t,
+      el('small', { textContent: t === group.tag ? 'no ar' : t === group.previous ? 'anterior' : '' }))));
+    $('pub-note').textContent = `O projeto reinicia. Se a nova não subir, a ${group.tag} volta sozinha. Mudanças feitas no banco de dados não são desfeitas.`;
+    label();
+  };
+  $('pub-title').textContent = `Publicar ${project}`;
+  $('pub-group-box').hidden = info.groups.length < 2;
+  $('pub-group').replaceChildren(...info.groups.map((g, i) => el('option', { value: i, textContent: g.repos.map(r => r.split('/').pop()).join(', ') + ' ' + g.tag, selected: g === group })));
+  $('pub-group').onchange = () => { group = info.groups[$('pub-group').value]; fill(); };
+  $('pub-other').value = '';
+  $('pub-other').oninput = label;
+  fill();
+  const box = $('pub');
+  box.returnValue = '';
+  box.onclose = () => { if (box.returnValue === 'yes') publish(project, group, chosen()); };
+  box.showModal();
+}
+async function publish(project, group, to) {
+  if (busy) return;
+  busy = { project, action: 'publish' };
+  draw();
+  try {
+    job = await (await call(api(project, 'publish'), { method: 'POST', headers: { 'X-Projerchestral': '1' }, body: JSON.stringify({ owner: group.owner, from: group.tag, to }) })).json();
+  } catch (e) {
+    busy = null;
+    draw();
+    readVersions(project);
+    return toast(e.message);
+  }
+  draw();
+  follow();
+}
+// A publicação roda na VPS. Fechar ou recarregar a página não a interrompe.
+async function follow() {
+  while (job.state === 'running') {
+    await new Promise(r => setTimeout(r, 1200));
+    try { job = await (await call('/api/job')).json(); } catch { /* tenta de novo */ }
+    if (state) drawDetail();
+  }
+  busy = null;
+  await load();
+  if (versions.of === job.project) readVersions(job.project);
+  readLogs();
+}
+(async () => {
+  try { job = await (await call('/api/job')).json(); } catch { return; }
+  if (job.state !== 'running') { job.closed = true; return; }
+  busy = { project: job.project, action: 'publish' };
+  if (state) draw();
+  follow();
+})();
 
 // Em tela estreita o projeto abre por cima da lista, e o voltar do celular fecha.
 const narrow = matchMedia('(max-width:900px)');
@@ -217,6 +314,7 @@ addEventListener('popstate', () => {
 let raw = '';
 function pick(to) {
   if (to?.project === picked?.project && to?.name === picked?.name) return;
+  const other = to?.project !== picked?.project;
   picked = to || null;
   raw = '';
   $('filter').value = '';
@@ -224,6 +322,7 @@ function pick(to) {
   $('log').replaceChildren();
   $('log-foot').textContent = 'Carregando';
   if (picked) readLogs();
+  if (other && to) readVersions(to.project);
 }
 function drawLogs() {
   const body = $('log'), want = $('filter').value.trim().toLowerCase();
@@ -321,7 +420,7 @@ async function load() {
   connection('');
 }
 (async function tick() {
-  if (!document.hidden && !busy) await load();
+  if (!document.hidden && (!busy || busy.action === 'publish')) await load();
   setTimeout(tick, EVERY);
 })();
 document.addEventListener('visibilitychange', () => { if (!document.hidden && !busy) load(); });

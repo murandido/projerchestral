@@ -12,7 +12,12 @@ Group=projerchestral
 SupplementaryGroups=docker
 Restart=on-failure
 RestartSec=3
-MemoryMax=128M
+# Projetos que o painel pode publicar, e o login do registro de imagens.
+ReadWritePaths=-/srv/apps
+StateDirectory=projerchestral
+StateDirectoryMode=0700
+UMask=0007
+MemoryMax=256M
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes

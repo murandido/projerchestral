@@ -11,6 +11,7 @@ bin=/usr/local/bin/projerchestral
 env=/etc/projerchestral.env
 
 for c in docker tailscale python3 curl; do command -v "$c" >/dev/null || die "falta o comando $c"; done
+docker compose version >/dev/null 2>&1 || die "falta o Docker Compose v2"
 getent group docker >/dev/null || die "o grupo docker não existe"
 chmod +x "$1"
 "$1" -version >/dev/null || die "o binário não roda nesta máquina; confira a arquitetura"
@@ -35,6 +36,8 @@ print("PROJERCHESTRAL_USERS=" + s["User"][str(me["UserID"])]["LoginName"])
 fi
 
 id projerchestral >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin projerchestral
+# Uma pasta por projeto. O grupo do painel entra em tudo o que for criado aqui.
+[ -d /srv/apps ] || install -d -m 2770 -o "${SUDO_USER:-root}" -g projerchestral /srv/apps
 [ ! -f "$bin" ] || cp -p "$bin" "$bin.anterior"
 install -m 755 "$1" "$bin"
 install -m 644 "$here/projerchestral.service" /etc/systemd/system/projerchestral.service

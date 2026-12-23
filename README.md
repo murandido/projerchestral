@@ -13,11 +13,12 @@ Painel leve para ver e controlar os projetos Docker Compose de uma VPS. Fica ace
 - Mostra CPU, memória e disco da máquina.
 - Agrupa os containers por projeto, com estado, CPU, RAM e imagem de cada um.
 - Inicia, para e reinicia um projeto inteiro.
+- Publica uma versão nova, volta sozinho se ela não subir e apaga as imagens antigas.
 - Mostra as últimas 300 linhas de log de cada container, ao vivo e com filtro.
 - Avisa no topo quando algum projeto precisa de atenção.
 - Mostra a lista e os logs lado a lado no computador. No celular, serve para uma conferência rápida.
 
-É um binário único em Go, sem banco e sem dependências externas. O estado vem direto do Docker, então nada quebra se o painel sair do ar.
+É um binário único em Go, sem banco. Usa só o Docker e o Compose que já estão na VPS. O estado vem direto do Docker, então nada quebra se o painel sair do ar.
 
 ## Testar no seu computador
 
@@ -52,15 +53,13 @@ Quem controla o Docker controla a máquina. Por isso o painel só escuta em `127
 | Documento | Conteúdo |
 |---|---|
 | [Instalação](docs/instalacao.md) | Instalar, atualizar, voltar versão, remover e resolver problemas |
+| [Publicar versões](docs/publicar.md) | Preparar um projeto, publicar, voltar versão e usar imagens privadas |
 | [Segurança](docs/seguranca.md) | Como o acesso sem login é protegido, e o que não é coberto |
 | [Arquitetura](docs/arquitetura.md) | Pastas, API e decisões do projeto |
 | [Marca](docs/marca.md) | Logo, cores, letras e regras da interface |
 
 ## Próximos passos
 
-- [ ] Publicar uma versão nova de um projeto
-- [ ] Voltar para a versão anterior
-- [ ] Apagar imagens antigas depois de cada publicação
 - [ ] Cadastrar projeto novo, público ou privado
 
 ## Créditos
