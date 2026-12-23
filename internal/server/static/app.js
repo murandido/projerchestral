@@ -33,20 +33,28 @@ function since(status) {
   return ` há ${plural(n, ...names[m[2]])}`;
 }
 
+// Cada estado tem um tipo, usado para a cor, e um texto direto.
 function health(c) {
   const t = since(c.status);
   if (c.state === 'exited') {
     const code = c.status.match(/\((\d+)\)/)?.[1];
     // 137 e 143 são o normal de quem foi parado pelo Docker.
-    return ['0', '137', '143', undefined].includes(code) ? ['off', 'Parado' + t] : ['bad', `Caiu${t}, código ${code}`];
+    return ['0', '137', '143', undefined].includes(code) ? ['off', 'Parado' + t, 'está parado'] : ['bad', 'Caiu' + t, 'caiu'];
   }
-  if (c.state === 'restarting') return ['wait', 'Reiniciando sem parar'];
-  if (!running(c)) return ['off', { paused: 'Pausado', created: 'Nunca iniciado', dead: 'Com falha' }[c.state] || c.state];
-  if (c.status.includes('unhealthy')) return ['bad', 'Com problema, ligado' + t];
-  if (c.status.includes('starting')) return ['wait', 'Iniciando'];
-  return ['ok', 'No ar' + t];
+  if (c.state === 'restarting') return ['bad', 'Reiniciando sem parar', 'não para de reiniciar'];
+  if (c.state === 'dead') return ['bad', 'Com falha', 'está com falha'];
+  if (!running(c)) return ['off', { paused: 'Pausado', created: 'Nunca iniciado' }[c.state] || c.state, 'está parado'];
+  if (c.status.includes('unhealthy')) return ['bad', 'Sem resposta', 'está sem resposta'];
+  if (c.status.includes('starting')) return ['wait', 'Iniciando', 'está iniciando'];
+  return ['ok', 'No ar' + t, 'está no ar'];
 }
-const RANK = ['off', 'ok', 'wait', 'bad'];
+const RANK = ['ok', 'off', 'wait', 'bad'];
+function projectHealth(p) {
+  const worst = p.containers.map(health).reduce((a, b) => RANK.indexOf(b[0]) > RANK.indexOf(a[0]) ? b : a);
+  const up = p.containers.filter(running).length, all = p.containers.length;
+  if (worst[0] === 'off' && up) return ['wait', `${up} de ${all} no ar`, `está com ${up} de ${all} containers no ar`];
+  return worst;
+}
 
 // ghcr.io/dono/app:1.2.0 vira "app 1.2.0". O nome completo fica na dica.
 function image(name) {
@@ -71,144 +79,197 @@ const api = (project, rest) => `/api/projects/${encodeURIComponent(project)}/${r
 
 /* ---------- Uso da VPS ---------- */
 
-function gauge(name) {
-  const g = { value: el('b'), note: el('small'), fill: el('i') };
-  g.box = el('div', { className: 'gauge' }, el('h2', { textContent: name }), el('p', {}, g.value, g.note), el('div', { className: 'level' }, g.fill));
+const blocks = (cls = '') => el('span', { className: 'blocks ' + cls });
+const width = n => Math.max(0, n * 9 - 3) + 'px'; // n blocos de 6 px, com 3 px de vão
+
+const gauges = Object.fromEntries([['cpu', 'CPU'], ['mem', 'RAM'], ['disk', 'Disco']].map(([key, name]) => {
+  const g = { fill: blocks(), value: el('b') };
+  const track = blocks('track');
+  track.append(g.fill);
+  g.box = el('div', { className: 'gauge' }, name, track, g.value);
   $('host').append(g.box);
-  return g;
-}
-const gauges = { cpu: gauge('CPU'), mem: gauge('Memória'), disk: gauge('Disco') };
-
+  return [key, g];
+}));
 function drawHost(h) {
-  const set = (g, value, note, level) => {
+  const set = (g, value, used) => {
     g.value.textContent = value;
-    g.note.textContent = note;
-    g.fill.style.width = Math.min(100, level) + '%';
-    g.box.classList.toggle('hot', level >= 85);
+    g.fill.style.width = width(used > 0 ? Math.max(1, Math.round(Math.min(1, used) * 8)) : 0);
+    g.box.classList.toggle('hot', used >= .85);
   };
-  set(gauges.cpu, pct(h.cpu), '', h.cpu || 0);
-  set(gauges.mem, size(h.memUsed), ' de ' + size(h.memTotal), h.memUsed / (h.memTotal || 1) * 100);
-  set(gauges.disk, size(h.diskUsed), ' de ' + size(h.diskTotal), h.diskUsed / (h.diskTotal || 1) * 100);
+  const of = (a, b) => `${num(a / 1e9, 1)} de ${num(b / 1e9, 0)} GB`;
+  set(gauges.cpu, pct(h.cpu), (h.cpu || 0) / 100);
+  set(gauges.mem, of(h.memUsed, h.memTotal), h.memUsed / (h.memTotal || 1));
+  set(gauges.disk, of(h.diskUsed, h.diskTotal), h.diskUsed / (h.diskTotal || 1));
 }
 
-/* ---------- Projetos ---------- */
+/* ---------- Lista ---------- */
 
 let state = null, busy = null, okAt = 0;
-const cards = new Map(); // nome -> card, para só trocar o texto a cada leitura
+let picked = null; // { project, name } do container aberto ao lado
+const rows = new Map(); // chave -> linha, para só trocar o texto a cada leitura
 
-function row(cls, name, tag) {
-  const r = { dot: el('i'), status: el('span'), extra: el('span'), cpu: el('span'), mem: el('span'), acts: el('div', { className: 'acts' }) };
-  r.cpuBox = el('div', { className: 'n' }, r.cpu, el('small', { textContent: 'CPU' }));
-  r.memBox = el('div', { className: 'n' }, r.mem, el('small', { textContent: 'RAM' }));
-  r.box = el('div', { className: cls }, r.dot,
-    el('div', {}, el(tag, { className: 'name', textContent: name }), el('div', { className: 'sub' }, r.status, r.extra)),
-    r.cpuBox, r.memBox, r.acts);
+function row(key, cls) {
+  const r = { name: el('span', { className: 'name' }), state: el('span', { className: 'state' }), cpu: el('span', { className: 'n cpu' }), bar: blocks(), mem: el('span', { className: 'n mem' }) };
+  r.box = el('button', { className: 'r ' + cls }, r.name, r.state, r.cpu, el('span', { className: 'bar-col' }, r.bar), r.mem);
+  rows.set(key, r);
   return r;
 }
-function fill(r, [kind, text], extra, list) {
-  const up = list.filter(running);
-  r.dot.className = 'dot ' + kind;
-  r.status.className = 't-' + kind;
-  r.status.textContent = text;
-  r.extra.textContent = extra ? ' · ' + extra : '';
-  r.cpuBox.style.visibility = r.memBox.style.visibility = up.length ? '' : 'hidden';
-  r.cpu.textContent = pct(up.some(c => c.cpu == null) ? null : up.reduce((a, c) => a + c.cpu, 0));
-  r.mem.textContent = size(up.reduce((a, c) => a + c.mem, 0));
-}
-function button(text, label, cls, onclick, disabled) {
-  const b = el('button', { textContent: text, className: cls, onclick, disabled: !!disabled });
-  b.setAttribute('aria-label', label);
-  return b;
-}
-
-function card(p) {
-  const up = p.containers.filter(running).length, single = p.containers.length === 1;
-  const shape = JSON.stringify([p.containers.map(c => [c.name, c.image]), up > 0, up < p.containers.length, busy]);
-  let k = cards.get(p.name);
-  if (!k || k.shape !== shape) {
-    const focused = k?.box.contains(document.activeElement) ? document.activeElement.getAttribute('aria-label') : null;
-    const next = { shape, box: el('article', { className: 'p' }), head: row('head', p.name, 'h2'), rows: [] };
-    next.box.append(next.head.box);
-    const logBtn = c => button('Logs', 'Logs de ' + c.name, 'quiet', () => openLogs(p.name, c.name));
-    if (single) next.head.acts.append(logBtn(p.containers[0]));
-    for (const a of up ? (up < p.containers.length ? ['start', 'restart', 'stop'] : ['restart', 'stop']) : ['start']) {
-      const mine = busy?.project === p.name && busy.action === a;
-      next.head.acts.append(button(mine ? VERBS[a].doing : VERBS[a].label, `${VERBS[a].label} ${p.name}`, a === 'start' && !up ? 'main' : '', () => act(p.name, a), busy));
-    }
-    if (!single) for (const c of p.containers) {
-      const r = row('c', c.name, 'div');
-      r.acts.append(logBtn(c));
-      next.rows.push(r);
-      next.box.append(r.box);
-    }
-    k?.box.replaceWith(next.box);
-    cards.set(p.name, k = next);
-    if (focused) [...k.box.querySelectorAll('button')].find(b => b.getAttribute('aria-label') === focused)?.focus({ preventScroll: true });
-  }
-  const states = p.containers.map(health);
-  if (single) {
-    fill(k.head, states[0], image(p.containers[0].image), p.containers);
-    k.head.extra.title = p.containers[0].image;
-  } else {
-    const worst = states.reduce((a, b) => RANK.indexOf(b[0]) > RANK.indexOf(a[0]) ? b : a);
-    const kind = up && up < p.containers.length && worst[0] === 'ok' ? 'wait' : worst[0];
-    fill(k.head, [kind, up ? `${up} de ${p.containers.length} no ar` : 'Parado'], '', p.containers);
-    p.containers.forEach((c, i) => { fill(k.rows[i], states[i], image(c.image), [c]); k.rows[i].extra.title = c.image; });
-  }
-  return k.box;
+function fill(r, cls, [kind, text], name, note, list, selected, scale) {
+  const up = list.filter(running), mem = up.reduce((a, c) => a + c.mem, 0);
+  const cpu = up.some(c => c.cpu == null) ? null : up.reduce((a, c) => a + c.cpu, 0);
+  r.box.className = `r ${cls} ${kind}${selected ? ' sel' : ''}`;
+  r.box.setAttribute('aria-pressed', selected);
+  if (r.label !== name + note) { r.label = name + note; r.name.replaceChildren(name, ...note ? [el('small', { textContent: note })] : []); }
+  r.state.textContent = (kind === 'bad' ? '! ' : '') + text;
+  r.cpu.textContent = up.length ? pct(cpu) : '';
+  r.mem.textContent = up.length ? size(mem) : '';
+  r.bar.style.width = width(up.length ? Math.max(1, Math.round(mem / scale * 16)) : 0);
+  r.box.setAttribute('aria-label', `${name}, ${text}` + (up.length ? `, CPU ${pct(cpu)}, memória ${size(mem)}` : ''));
 }
 
 function verdict(projects) {
-  const bad = projects.filter(p => p.containers.some(c => ['bad', 'wait'].includes(health(c)[0])));
-  const off = projects.filter(p => !bad.includes(p) && p.containers.some(c => !running(c)));
   if (!projects.length) return 'Nenhum projeto ainda';
-  if (bad.length) return bad.length === 1 ? `${bad[0].name} precisa de atenção` : `${bad.length} projetos precisam de atenção`;
-  if (off.length) return off.length === 1 ? `${off[0].name} não está completo no ar` : `${off.length} projetos não estão completos no ar`;
+  const of = kind => projects.map(p => [p.name, projectHealth(p)]).filter(([, h]) => h[0] === kind);
+  const [bad, wait, off] = ['bad', 'wait', 'off'].map(of);
+  if (bad.length) return bad.length === 1 ? `${bad[0][0]} ${bad[0][1][2]}` : `${bad.length} projetos com problema`;
+  if (wait.length) return wait.length === 1 ? `${wait[0][0]} ${wait[0][1][2]}` : `${wait.length} projetos incompletos`;
+  if (off.length === projects.length) return 'Nenhum projeto no ar';
+  if (off.length) return 'Tudo no ar, menos ' + (off.length === 1 ? off[0][0] : `${off.length} projetos`);
   return 'Tudo no ar';
 }
+const worstOf = p => p.containers.reduce((a, b) => RANK.indexOf(health(b)[0]) > RANK.indexOf(health(a)[0]) ? b : a);
 
-function drawProjects(s) {
-  const all = s.projects.flatMap(p => p.containers);
-  $('verdict').textContent = verdict(s.projects);
-  $('facts').textContent = `${plural(s.projects.length, 'projeto', 'projetos')}, ${all.filter(running).length} de ${plural(all.length, 'container', 'containers')} no ar. VPS ligada há ${duration(s.host.uptime)}.`;
-  const boxes = s.projects.map(card);
-  for (const name of cards.keys()) if (!s.projects.some(p => p.name === name)) cards.delete(name);
-  const list = $('list');
-  if (!boxes.length) list.replaceChildren(el('p', { className: 'empty', textContent: 'Suba um projeto com docker compose na VPS e ele aparece aqui.' }));
-  else if (boxes.length !== list.children.length || boxes.some((b, i) => b !== list.children[i])) list.replaceChildren(...boxes);
-  $('loose').hidden = !s.loose;
-  $('loose').textContent = `${plural(s.loose, 'container criado', 'containers criados')} fora do Compose não ${s.loose === 1 ? 'aparece' : 'aparecem'} aqui.`;
+function draw() {
+  const { host, projects, loose } = state, all = projects.flatMap(p => p.containers);
+  $('verdict').textContent = verdict(projects);
+  $('facts').textContent = projects.length ? `${all.filter(running).length} de ${plural(all.length, 'container', 'containers')} no ar. VPS ligada há ${duration(host.uptime)}.` : 'Suba um projeto com docker compose na VPS e ele aparece aqui.';
+
+  const current = projects.find(p => p.name === picked?.project)?.containers.some(c => c.name === picked.name);
+  if (!current) {
+    const p = projects.find(x => projectHealth(x)[0] === 'bad') || projects[0];
+    pick(p && { project: p.name, name: worstOf(p).name });
+  }
+  const scale = Math.max(1, ...projects.map(p => p.containers.filter(running).reduce((a, c) => a + c.mem, 0)));
+  const seen = [];
+  const use = (key, cls, project, name) => {
+    const r = rows.get(key) || row(key, cls);
+    r.box.onclick = () => { pick({ project, name }); draw(); openDetail(); };
+    seen.push(key);
+    return r;
+  };
+  for (const p of projects) {
+    const many = p.containers.length > 1, mine = picked?.project === p.name;
+    fill(use(p.name, '', p.name, worstOf(p).name), '', projectHealth(p), p.name, many ? `${p.containers.length} containers` : '', p.containers, mine && !many, scale);
+    if (many) for (const c of p.containers) fill(use(p.name + '/' + c.name, 'sub', p.name, c.name), 'sub', health(c), c.name, '', [c], mine && picked.name === c.name, scale);
+  }
+  for (const key of rows.keys()) if (!seen.includes(key)) rows.delete(key);
+  const boxes = seen.map(key => rows.get(key).box), box = $('rows');
+  if (boxes.length !== box.children.length || boxes.some((b, i) => b !== box.children[i])) box.replaceChildren(...boxes);
+  $('loose').hidden = !loose;
+  $('loose').textContent = `${plural(loose, 'container criado', 'containers criados')} fora do Compose não ${loose === 1 ? 'aparece' : 'aparecem'} aqui.`;
+  drawDetail();
 }
 
-/* ---------- Leitura periódica ---------- */
+/* ---------- Projeto selecionado ---------- */
 
-function connection(message) {
-  document.body.classList.toggle('stale', !!message && !!state);
-  $('live').classList.toggle('off', !!message);
-  $('err').hidden = !message;
-  $('err').textContent = message || '';
-  $('when').textContent = okAt ? (message ? 'Parou às ' : '') + new Date(okAt).toLocaleTimeString('pt-BR') : 'Sem dados';
-  if (message && !state) $('verdict').textContent = 'Sem dados da VPS';
+let shape = '';
+function drawDetail() {
+  const p = state.projects.find(x => x.name === picked?.project);
+  $('detail').hidden = !p;
+  if (!p) return;
+  const c = p.containers.find(x => x.name === picked.name);
+  $('d-info').textContent = `${image(c.image)}, ${health(c)[1].toLowerCase()}`;
+  $('d-info').title = c.image;
+  const up = p.containers.filter(running).length;
+  const actions = !up ? ['start'] : up < p.containers.length ? ['start', 'restart', 'stop'] : ['restart', 'stop'];
+  const next = JSON.stringify([picked, actions, busy, p.containers.map(x => x.name)]);
+  if (next === shape) return;
+  shape = next;
+  $('d-name').textContent = p.name;
+  const focused = document.activeElement?.closest('#d-acts, #d-tabs') ? document.activeElement.dataset.key : null;
+  const button = (key, text, props) => { const b = el('button', { textContent: text, ...props }); b.dataset.key = key; return b; };
+  $('d-acts').replaceChildren(...actions.map((a, i) => button(a, busy?.project === p.name && busy.action === a ? VERBS[a].doing : VERBS[a].label, { className: i ? '' : 'main-btn', disabled: !!busy, onclick: () => act(p.name, a) })));
+  $('d-tabs').replaceChildren(...p.containers.length > 1 ? p.containers.map(x => {
+    const b = button('tab ' + x.name, x.name, { onclick: () => { pick({ project: p.name, name: x.name }); draw(); } });
+    b.setAttribute('aria-pressed', x.name === picked.name);
+    return b;
+  }) : []);
+  if (focused) document.querySelector(`#detail [data-key="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
 }
-async function load() {
+
+// Em tela estreita o projeto abre por cima da lista, e o voltar do celular fecha.
+const narrow = matchMedia('(max-width:900px)');
+function openDetail() {
+  if (!narrow.matches || document.body.classList.contains('open')) return;
+  document.body.classList.add('open');
+  history.pushState({ open: true }, '');
+  readLogs();
+  $('back').focus();
+}
+$('back').onclick = () => history.back();
+addEventListener('popstate', () => {
+  document.body.classList.remove('open');
+  document.querySelector('#rows .sel')?.focus();
+});
+
+/* ---------- Logs ---------- */
+
+let raw = '';
+function pick(to) {
+  if (to?.project === picked?.project && to?.name === picked?.name) return;
+  picked = to || null;
+  raw = '';
+  $('filter').value = '';
+  $('follow').checked = true;
+  $('log').replaceChildren();
+  $('log-foot').textContent = 'Carregando';
+  if (picked) readLogs();
+}
+function drawLogs() {
+  const body = $('log'), want = $('filter').value.trim().toLowerCase();
+  const all = raw.split('\n').filter(Boolean);
+  const lines = want ? all.filter(l => l.toLowerCase().includes(want)) : all;
+  const top = body.scrollTop;
+  body.replaceChildren(...lines.map(l => {
+    const [, at, rest] = l.match(/^(\d{4}-\d\d-\d\dT\S+Z) ?(.*)$/) || [, '', l];
+    const text = rest.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, ''); // cores de terminal
+    const kind = /\b(ERROR|FATAL|PANIC|panic:)|"?level"?[=:]\s*"?(error|fatal|panic)/.test(text) ? ' bad' : /\bWARN(ING)?\b|"?level"?[=:]\s*"?warn/.test(text) ? ' wait' : '';
+    const when = at ? new Date(at) : null;
+    return el('div', { className: 'ln' + kind }, el('time', { textContent: when ? when.toLocaleTimeString('pt-BR') : '', title: when ? when.toLocaleString('pt-BR') : '' }), el('span', { textContent: text }));
+  }));
+  $('log-foot').textContent = want ? `${plural(lines.length, 'linha', 'linhas')} de ${all.length} com "${want}"` : all.length ? `Últimas ${plural(all.length, 'linha', 'linhas')}` : 'Este container ainda não escreveu nada.';
+  body.scrollTop = $('follow').checked ? body.scrollHeight : top;
+}
+async function readLogs() {
+  const mine = picked;
+  if (!mine) return;
   try {
-    state = await (await call('/api/state')).json();
-    okAt = Date.now();
-    drawHost(state.host);
-    drawProjects(state);
-    connection('');
-  } catch (e) { connection(e.message); }
+    const text = await (await call(api(mine.project, 'logs/' + encodeURIComponent(mine.name)))).text();
+    if (picked !== mine || (text === raw && mine.read)) return;
+    raw = text;
+    mine.read = true;
+    drawLogs();
+  } catch (e) { if (picked === mine) $('log-foot').textContent = e.message; }
 }
+$('filter').oninput = drawLogs;
+$('follow').onchange = () => { if ($('follow').checked) { $('log').scrollTop = $('log').scrollHeight; readLogs(); } };
+// Subir a página para ler desliga o acompanhamento.
+$('log').addEventListener('wheel', e => { if (e.deltaY < 0) $('follow').checked = false; }, { passive: true });
+$('log').addEventListener('touchmove', () => { const b = $('log'); if (b.scrollHeight - b.scrollTop - b.clientHeight > 40) $('follow').checked = false; }, { passive: true });
+(async function tick() {
+  const visible = !narrow.matches || document.body.classList.contains('open');
+  if (!document.hidden && visible && $('follow').checked) await readLogs();
+  setTimeout(tick, 3000);
+})();
 
 /* ---------- Ações ---------- */
 
-function ask(title, text, yes, danger) {
+function ask(title, text, yes) {
   return new Promise(done => {
     const d = $('ask');
     $('ask-title').textContent = title;
     $('ask-text').textContent = text;
     $('ask-yes').textContent = yes;
-    $('ask-yes').className = danger ? 'danger' : 'main';
     let answer = false;
     $('ask-yes').onclick = () => { answer = true; d.close(); };
     $('ask-no').onclick = () => d.close();
@@ -229,70 +290,36 @@ async function act(project, action) {
   const v = VERBS[action];
   if (action !== 'start') {
     const effect = project === 'caddy' ? 'Os sites públicos servidos por ele ficam fora do ar' : 'Ele fica fora do ar';
-    if (!await ask(`${v.label} ${project}?`, effect + (action === 'stop' ? ' até você iniciar de novo.' : ' por alguns segundos.'), v.label, action === 'stop')) return;
+    if (!await ask(`${v.label} ${project}?`, effect + (action === 'stop' ? ' até você iniciar de novo.' : ' por alguns segundos.'), v.label)) return;
   }
   busy = { project, action };
-  drawProjects(state);
-  let result = `${project} ${v.done}.`;
+  draw();
+  let result = `${project} ${v.done}`;
   try { await call(api(project, action), { method: 'POST', headers: { 'X-Projerchestral': '1' } }); }
   catch (e) { result = e.message; }
   busy = null;
   await load();
-  if (state) drawProjects(state);
+  draw();
+  readLogs();
   toast(result);
 }
 
-/* ---------- Logs ---------- */
+/* ---------- Leitura periódica ---------- */
 
-let open = null, raw = '';
-function drawLogs() {
-  const body = $('logs-body'), want = $('logs-filter').value.trim().toLowerCase();
-  const all = raw.split('\n').filter(Boolean);
-  const lines = want ? all.filter(l => l.toLowerCase().includes(want)) : all;
-  const top = body.scrollTop;
-  body.replaceChildren(...lines.map(l => {
-    const [, at, rest] = l.match(/^(\d{4}-\d\d-\d\dT\S+Z) ?(.*)$/) || [, '', l];
-    const text = rest.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, ''); // cores de terminal
-    const kind = /\b(ERROR|FATAL|PANIC|panic:)|"?level"?[=:]\s*"?(error|fatal|panic)/.test(text) ? ' bad' : /\bWARN(ING)?\b|"?level"?[=:]\s*"?warn/.test(text) ? ' wait' : '';
-    const when = at ? new Date(at) : null;
-    return el('div', { className: 'ln' + kind }, el('time', { textContent: when ? when.toLocaleTimeString('pt-BR') : '', title: when ? when.toLocaleString('pt-BR') : '' }), el('span', { textContent: text }));
-  }));
-  $('logs-foot').textContent = want ? `${plural(lines.length, 'linha', 'linhas')} de ${all.length} com "${want}"` : all.length ? `Últimas ${plural(all.length, 'linha', 'linhas')}` : 'Este container ainda não escreveu nada.';
-  body.scrollTop = $('logs-follow').checked ? body.scrollHeight : top;
+function connection(message) {
+  document.body.classList.toggle('stale', !!message && !!state);
+  $('err').hidden = !message;
+  $('err').textContent = message ? message + (okAt ? ` Dados das ${new Date(okAt).toLocaleTimeString('pt-BR')}.` : '') : '';
+  if (message && !state) $('verdict').textContent = 'Sem dados da VPS';
 }
-async function readLogs() {
-  const mine = open;
-  try {
-    const text = await (await call(api(mine.project, 'logs/' + encodeURIComponent(mine.name)))).text();
-    if (open !== mine || (text === raw && mine.read)) return;
-    raw = text;
-    mine.read = true;
-    drawLogs();
-  } catch (e) { if (open === mine) $('logs-foot').textContent = e.message; }
+async function load() {
+  try { state = await (await call('/api/state')).json(); }
+  catch (e) { return connection(e.message); }
+  okAt = Date.now();
+  drawHost(state.host);
+  draw();
+  connection('');
 }
-async function openLogs(project, name) {
-  const mine = open = { project, name };
-  raw = '';
-  $('logs-title').textContent = name;
-  $('logs-filter').value = '';
-  $('logs-follow').checked = true;
-  $('logs-body').replaceChildren();
-  $('logs-foot').textContent = 'Carregando';
-  $('logs').showModal();
-  $('logs-body').focus();
-  while (open === mine) {
-    if (!document.hidden && $('logs-follow').checked || !mine.read) await readLogs();
-    await new Promise(r => setTimeout(r, 3000));
-  }
-}
-$('logs').onclose = () => { open = null; };
-$('logs-close').onclick = () => $('logs').close();
-$('logs-filter').oninput = drawLogs;
-$('logs-follow').onchange = () => { if ($('logs-follow').checked) { $('logs-body').scrollTop = $('logs-body').scrollHeight; readLogs(); } };
-// Subir a página para ler desliga o acompanhamento.
-$('logs-body').addEventListener('wheel', e => { if (e.deltaY < 0) $('logs-follow').checked = false; }, { passive: true });
-$('logs-body').addEventListener('touchmove', () => { const b = $('logs-body'); if (b.scrollHeight - b.scrollTop - b.clientHeight > 40) $('logs-follow').checked = false; }, { passive: true });
-
 (async function tick() {
   if (!document.hidden && !busy) await load();
   setTimeout(tick, EVERY);

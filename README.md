@@ -1,3 +1,5 @@
+![projerchestral](docs/capa.png)
+
 # Projerchestral
 
 Painel leve para ver e controlar os projetos Docker Compose de uma VPS. Fica acessível só pelo Tailscale, sem tela de login.
@@ -13,7 +15,7 @@ Painel leve para ver e controlar os projetos Docker Compose de uma VPS. Fica ace
 - Inicia, para e reinicia um projeto inteiro.
 - Mostra as últimas 300 linhas de log de cada container, ao vivo e com filtro.
 - Avisa no topo quando algum projeto precisa de atenção.
-- Funciona no celular, com tema claro e escuro, e pode ser instalado na tela inicial.
+- Mostra a lista e os logs lado a lado no computador. No celular, serve para uma conferência rápida.
 
 É um binário único em Go, sem banco e sem dependências externas. O estado vem direto do Docker, então nada quebra se o painel sair do ar.
 
@@ -52,6 +54,7 @@ Quem controla o Docker controla a máquina. Por isso o painel só escuta em `127
 | [Instalação](docs/instalacao.md) | Instalar, atualizar, voltar versão, remover e resolver problemas |
 | [Segurança](docs/seguranca.md) | Como o acesso sem login é protegido, e o que não é coberto |
 | [Arquitetura](docs/arquitetura.md) | Pastas, API e decisões do projeto |
+| [Marca](docs/marca.md) | Logo, cores, letras e regras da interface |
 
 ## Próximos passos
 
@@ -62,4 +65,4 @@ Quem controla o Docker controla a máquina. Por isso o painel só escuta em `127
 
 ## Créditos
 
-A fonte é a [Instrument Sans](https://github.com/Instrument/instrument-sans), sob a licença [SIL OFL 1.1](internal/server/static/instrument-sans-LICENSE.txt).
+As fontes são a [Archivo](https://github.com/Omnibus-Type/Archivo) ([licença](internal/server/static/archivo-LICENSE.txt)) e a [Martian Mono](https://github.com/evilmartians/mono) ([licença](internal/server/static/martian-mono-LICENSE.txt)), ambas sob a SIL OFL 1.1.
