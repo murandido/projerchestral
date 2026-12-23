@@ -1,0 +1,32 @@
+[Unit]
+Description=Painel da VPS (somente via Tailscale Serve)
+After=network.target docker.service
+Wants=docker.service
+
+[Service]
+ExecStart=/usr/local/bin/projerchestral
+EnvironmentFile=/etc/projerchestral.env
+User=projerchestral
+Group=projerchestral
+# Quem acessa o Docker controla a maquina. O isolamento abaixo e so reforco.
+SupplementaryGroups=docker
+Restart=on-failure
+RestartSec=3
+MemoryMax=128M
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+CapabilityBoundingSet=
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

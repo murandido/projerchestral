@@ -1,1 +1,59 @@
-# projerchestral
+# Projerchestral
+
+Painel leve para ver e controlar os projetos Docker Compose de uma VPS. Fica acessível só pelo Tailscale, sem tela de login.
+
+[![CI](https://github.com/murandido/projerchestral/actions/workflows/ci.yml/badge.svg)](https://github.com/murandido/projerchestral/actions/workflows/ci.yml)
+
+![Painel com três projetos de exemplo](docs/painel.png)
+
+## O que faz
+
+- Mostra CPU, memória e disco da máquina.
+- Agrupa os containers por projeto, com estado, CPU, RAM e imagem de cada um.
+- Inicia, para e reinicia um projeto inteiro.
+- Mostra as últimas 300 linhas de log de cada container.
+
+É um binário único em Go, sem banco e sem dependências externas. O estado vem direto do Docker, então nada quebra se o painel sair do ar.
+
+## Testar no seu computador
+
+Precisa de Go 1.24 ou mais novo. O modo demo usa projetos de mentira e não toca no seu Docker.
+
+```bash
+make demo
+```
+
+Abra <http://localhost:8090>.
+
+## Instalar na VPS
+
+Precisa de Linux com systemd, Docker, Python 3 e Tailscale já conectado, com HTTPS ligado na tailnet.
+
+```bash
+make build-arm64
+```
+
+```bash
+sudo deploy/install.sh dist/projerchestral-linux-arm64
+```
+
+O passo a passo, com atualização e remoção, está em [docs/instalacao.md](docs/instalacao.md).
+
+## Segurança
+
+Quem controla o Docker controla a máquina. Por isso o painel só escuta em `127.0.0.1` e recusa pedidos que não venham do seu usuário do Tailscale. **Não o exponha com `tailscale funnel`, Caddy ou outro proxy.** Os detalhes estão em [docs/seguranca.md](docs/seguranca.md).
+
+## Documentação
+
+| Documento | Conteúdo |
+|---|---|
+| [Instalação](docs/instalacao.md) | Instalar, atualizar, voltar versão, remover e resolver problemas |
+| [Segurança](docs/seguranca.md) | Como o acesso sem login é protegido, e o que não é coberto |
+| [Arquitetura](docs/arquitetura.md) | Pastas, API e decisões do projeto |
+
+## Próximos passos
+
+- [ ] Publicar uma versão nova de um projeto
+- [ ] Voltar para a versão anterior
+- [ ] Apagar imagens antigas depois de cada publicação
+- [ ] Cadastrar projeto novo, público ou privado

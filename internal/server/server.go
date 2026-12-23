@@ -1,0 +1,137 @@
+// Package server serve a tela e a API do painel.
+package server
+
+import (
+	"context"
+	"embed"
+	"encoding/json"
+	"io/fs"
+	"log"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/murandido/projerchestral/internal/docker"
+	"github.com/murandido/projerchestral/internal/monitor"
+)
+
+//go:embed static
+var static embed.FS
+
+func assets() fs.FS {
+	sub, err := fs.Sub(static, "static")
+	if err != nil {
+		panic(err)
+	}
+	return sub
+}
+
+type server struct {
+	cfg Config
+	dk  *docker.Client
+	col *monitor.Collector
+	act chan struct{} // uma ação por vez
+}
+
+// New monta o painel já protegido pelas regras de acesso.
+func New(cfg Config) http.Handler {
+	d := docker.New(cfg.Socket)
+	s := &server{cfg: cfg, dk: d, col: monitor.New(d), act: make(chan struct{}, 1)}
+	return s.guard(s.routes())
+}
+
+func (s *server) routes() http.Handler {
+	mux := http.NewServeMux()
+	mux.Handle("GET /", http.FileServerFS(assets()))
+	mux.HandleFunc("GET /api/state", s.state)
+	mux.HandleFunc("GET /api/projects/{project}/logs/{container}", s.logs)
+	mux.HandleFunc("POST /api/projects/{project}/{action}", s.action)
+	return mux
+}
+
+func (s *server) state(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	st, err := s.col.Get(ctx)
+	if err != nil {
+		log.Printf("estado: %v", err)
+		fail(w, http.StatusBadGateway, "o Docker não respondeu")
+		return
+	}
+	reply(w, http.StatusOK, st)
+}
+
+func (s *server) logs(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	list, err := s.dk.Project(ctx, r.PathValue("project"))
+	if err != nil {
+		fail(w, http.StatusBadGateway, "o Docker não respondeu")
+		return
+	}
+	for _, c := range list {
+		if c.Name() == r.PathValue("container") {
+			out, err := s.dk.Logs(ctx, c.ID)
+			if err != nil {
+				log.Printf("logs %s: %v", c.Name(), err)
+				fail(w, http.StatusBadGateway, "não consegui ler os logs")
+				return
+			}
+			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+			w.Write(out)
+			return
+		}
+	}
+	fail(w, http.StatusNotFound, "container não encontrado")
+}
+
+func (s *server) action(w http.ResponseWriter, r *http.Request) {
+	project, action := r.PathValue("project"), r.PathValue("action")
+	if action != "start" && action != "stop" && action != "restart" {
+		fail(w, http.StatusNotFound, "ação desconhecida")
+		return
+	}
+	select {
+	case s.act <- struct{}{}:
+		defer func() { <-s.act }()
+	default:
+		fail(w, http.StatusConflict, "outra ação está em andamento")
+		return
+	}
+	// Fechar a aba não pode deixar um projeto pela metade.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 2*time.Minute)
+	defer cancel()
+	list, err := s.dk.Project(ctx, project)
+	if err != nil {
+		fail(w, http.StatusBadGateway, "o Docker não respondeu")
+		return
+	}
+	if len(list) == 0 {
+		fail(w, http.StatusNotFound, "projeto não encontrado")
+		return
+	}
+	log.Printf("ação=%s projeto=%q usuário=%q", action, project, r.Header.Get("Tailscale-User-Login"))
+	var failed []string
+	for _, c := range list {
+		if err := s.dk.Act(ctx, c.ID, action); err != nil {
+			log.Printf("ação=%s container=%s erro=%v", action, c.Name(), err)
+			failed = append(failed, c.Name())
+		}
+	}
+	s.col.Expire()
+	if len(failed) > 0 {
+		fail(w, http.StatusBadGateway, "falhou em: "+strings.Join(failed, ", "))
+		return
+	}
+	reply(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func reply(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(code)
+	json.NewEncoder(w).Encode(v)
+}
+
+func fail(w http.ResponseWriter, code int, msg string) {
+	reply(w, code, map[string]string{"error": msg})
+}

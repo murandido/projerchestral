@@ -1,0 +1,25 @@
+name: Release
+
+# Crie uma tag, como v0.1.0, para gerar os binários.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+          cache: false
+      - run: make check
+      - run: make build-arm64 build-amd64 VERSION="$GITHUB_REF_NAME"
+      - run: cd dist && sha256sum projerchestral-* > SHA256SUMS
+      - run: gh release create "$GITHUB_REF_NAME" dist/* --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}
