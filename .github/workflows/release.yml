@@ -1,9 +1,18 @@
 name: Release
 
-# Crie uma tag, como v0.1.0, ou uma release pela página do GitHub.
+# Crie uma tag, como v0.1.0 ou 0.1.0, ou uma release pela página do GitHub.
+# Rodar à mão refaz os arquivos de uma tag que já existe.
 on:
   push:
-    tags: ["v*"]
+    tags: ["v*", "[0-9]*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag que já existe
+        required: true
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
 
 permissions:
   contents: write
@@ -13,17 +22,19 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: refs/tags/${{ env.TAG }}
       - uses: actions/setup-go@v7
         with:
           go-version: stable
           cache: false
       - run: make check
-      - run: make build-arm64 build-amd64 VERSION="$GITHUB_REF_NAME"
+      - run: make build-arm64 build-amd64 VERSION="$TAG"
       - run: cd dist && sha256sum projerchestral-* > SHA256SUMS
       # A release pode já existir, quando a tag é criada pela página do GitHub.
       - run: |
-          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 ||
-            gh release create "$GITHUB_REF_NAME" --generate-notes
-          gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+          gh release view "$TAG" >/dev/null 2>&1 ||
+            gh release create "$TAG" --generate-notes
+          gh release upload "$TAG" dist/* --clobber
         env:
           GH_TOKEN: ${{ github.token }}
