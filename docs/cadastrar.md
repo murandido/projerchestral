@@ -58,3 +58,7 @@ cd /srv/apps/NOME && docker compose down
 ```
 
 Apague a pasta em seguida. O volume de dados `NOME_dados` continua no disco até você apagá-lo.
+
+## Projeto de teste
+
+A pasta [`exemplo`](../exemplo) gera a imagem `ghcr.io/murandido/projerchestral-exemplo`, para experimentar o painel. Ela usa a porta `8000`, a pasta de dados `/data` e a variável `MENSAGEM`. Tem as versões `1.0.0`, `1.1.0` e `2.0.0-quebrada`, que cai de propósito.
