@@ -77,6 +77,25 @@
     <div class="acts"><button class="main-btn" id="new-yes">Cadastrar e subir</button><button type="button" id="new-no">Cancelar</button></div>
   </form>
 </dialog>
+<dialog id="vars" aria-labelledby="vars-title">
+  <form id="vars-form" autocomplete="off">
+    <h2 id="vars-title"></h2>
+    <p>O projeto reinicia para aplicar. Se ele não subir, as anteriores voltam.</p>
+    <label class="field">Uma por linha. Deixe •••••• para manter o valor guardado<textarea name="env" rows="8" placeholder="CHAVE=valor" spellcheck="false" autocapitalize="off"></textarea></label>
+    <p class="hint bad" id="vars-err" role="alert"></p>
+    <div class="acts"><button class="main-btn">Aplicar</button><button type="button" id="vars-no">Cancelar</button></div>
+  </form>
+</dialog>
+<dialog id="del" aria-labelledby="del-title">
+  <form id="del-form" autocomplete="off">
+    <h2 id="del-title"></h2>
+    <p id="del-text"></p>
+    <label class="check" id="del-data"><input type="checkbox" name="data">Apagar também os dados guardados</label>
+    <label class="field" id="del-name">Não dá para desfazer. Digite o nome do projeto<input name="name" spellcheck="false" autocapitalize="off"></label>
+    <p class="hint bad" id="del-err" role="alert"></p>
+    <div class="acts"><button class="main-btn" id="del-yes">Remover</button><button type="button" id="del-no">Cancelar</button></div>
+  </form>
+</dialog>
 <dialog id="pub" aria-labelledby="pub-title">
   <form method="dialog" id="pub-form">
     <h2 id="pub-title"></h2>

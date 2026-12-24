@@ -30,7 +30,9 @@ Todas as rotas passam pelas verificações de [seguranca.md](seguranca.md).
 | `GET /api/options` | O que o cadastro permite nesta máquina |
 | `GET /api/tags?image=` | Versões de uma imagem do GitHub |
 | `POST /api/projects` | Cadastra e sobe um projeto. Responde antes de terminar |
-| `GET /api/job` | Andamento ou resultado do último cadastro ou publicação |
+| `POST /api/projects/{projeto}/env` | Troca as variáveis. Recebe `{"env"}` e responde antes de terminar |
+| `POST /api/projects/{projeto}/remove` | Remove. Recebe `{"data": true}` para apagar também os dados |
+| `GET /api/job` | Andamento ou resultado da última mudança |
 
 Erros vêm como `{"error": "mensagem"}`.
 

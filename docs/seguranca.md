@@ -33,5 +33,6 @@ O serviço roda com usuário próprio e com as restrições do systemd em `deplo
 - **Programas locais na VPS.** Um processo na própria máquina, ou um container com `network_mode: host`, alcança o loopback e pode forjar o cabeçalho de usuário.
 - **Imagem adulterada.** O painel publica o que estiver no registro com aquela versão. Proteja a conta do GitHub.
 - **Variáveis dos projetos.** Ficam em texto puro em `/srv/apps/NOME/app.env`, legível pelo dono da pasta, pelo painel e pelo root. O painel não as mostra de volta nem as registra em log.
+- **Projetos públicos dividem uma rede entre si** e com o Caddy. Um projeto invadido alcança as portas dos outros dessa rede.
 - **Projetos privados não têm login.** Qualquer aparelho da tailnet abre a porta deles, inclusive de alguém com quem você compartilhe a máquina.
 - **Segredos nos logs.** O painel mostra o log como o programa escreveu.

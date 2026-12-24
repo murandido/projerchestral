@@ -96,6 +96,7 @@ fieldset{border:0;padding:0;margin:0 0 16px}legend,.field{font-size:15px;color:v
 .options label{font:500 16px var(--texto)!important;letter-spacing:0!important}
 .pair{display:grid;grid-template-columns:1fr 1fr;gap:0 16px}
 #new{width:min(560px,calc(100vw - 32px))}
+.check{display:flex;align-items:center;gap:12px;min-height:44px;margin:-8px 0 16px}.check input{width:18px;height:18px;margin:0;accent-color:var(--folha)}.check[hidden]{display:none}
 dialog .hint{font-size:15px;margin:-8px 0 16px}dialog .hint:empty{display:none}dialog .hint.bad{color:#ff8e70;margin-top:0}
 #pub-list label,.options label{display:flex;align-items:center;gap:12px;min-height:44px;padding:0 14px;color:var(--marfim);font:500 15px var(--codigo);letter-spacing:-.03em;cursor:pointer}
 #pub-list label+label,.options label+label{border-top:1px solid var(--linha)}
@@ -134,3 +135,4 @@ dialog .hint{font-size:15px;margin:-8px 0 16px}dialog .hint:empty{display:none}d
   #toast{left:16px;right:16px}
 }
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+#d-acts{gap:8px}#d-acts button{padding-inline:13px}

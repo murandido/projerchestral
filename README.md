@@ -53,7 +53,7 @@ Quem controla o Docker controla a máquina. Por isso o painel só escuta em `127
 | Documento | Conteúdo |
 |---|---|
 | [Instalação](docs/instalacao.md) | Instalar, atualizar, voltar versão, remover e resolver problemas |
-| [Cadastrar projetos](docs/cadastrar.md) | Criar um projeto pelo painel, público ou privado |
+| [Cadastrar projetos](docs/cadastrar.md) | Criar, configurar e remover projetos pelo painel, públicos ou privados |
 | [Publicar versões](docs/publicar.md) | Preparar um projeto, publicar, voltar versão e usar imagens privadas |
 | [Segurança](docs/seguranca.md) | Como o acesso sem login é protegido, e o que não é coberto |
 | [Arquitetura](docs/arquitetura.md) | Pastas, API e decisões do projeto |
@@ -61,7 +61,7 @@ Quem controla o Docker controla a máquina. Por isso o painel só escuta em `127
 
 ## Próximos passos
 
-- [ ] Editar variáveis e remover projetos pelo painel
+- [ ] Cadastrar projetos com mais de um container
 
 ## Créditos
 

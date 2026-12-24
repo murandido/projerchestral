@@ -53,6 +53,8 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("POST /api/projects", s.create)
 	mux.HandleFunc("GET /api/job", func(w http.ResponseWriter, r *http.Request) { reply(w, http.StatusOK, s.dep.Job()) })
 	mux.HandleFunc("POST /api/projects/{project}/publish", s.publish)
+	mux.HandleFunc("POST /api/projects/{project}/env", s.env)
+	mux.HandleFunc("POST /api/projects/{project}/remove", s.remove)
 	mux.HandleFunc("POST /api/projects/{project}/{action}", s.action)
 	return mux
 }
@@ -169,6 +171,50 @@ func (s *server) publish(w http.ResponseWriter, r *http.Request) {
 		s.dep.Publish(ctx, plan)
 	}()
 	reply(w, http.StatusAccepted, started)
+}
+
+// task confere o pedido, responde e segue trabalhando mesmo se a aba fechar.
+func (s *server) task(w http.ResponseWriter, r *http.Request, what string, in any, prepare func(ctx context.Context) (*deploy.Task, error)) {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(in); err != nil {
+		fail(w, http.StatusBadRequest, "pedido inválido")
+		return
+	}
+	select {
+	case s.act <- struct{}{}:
+	default:
+		fail(w, http.StatusConflict, "outra ação está em andamento")
+		return
+	}
+	ctx := context.WithoutCancel(r.Context())
+	check, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	t, err := prepare(check)
+	if err != nil {
+		<-s.act
+		fail(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	log.Printf("ação=%s projeto=%q usuário=%q", what, r.PathValue("project"), r.Header.Get("Tailscale-User-Login"))
+	started := s.dep.BeginTask(t)
+	go func() {
+		defer func() { s.col.Expire(); <-s.act }()
+		s.dep.Do(ctx, t)
+	}()
+	reply(w, http.StatusAccepted, started)
+}
+
+func (s *server) env(w http.ResponseWriter, r *http.Request) {
+	var in struct{ Env string }
+	s.task(w, r, "variáveis", &in, func(ctx context.Context) (*deploy.Task, error) {
+		return s.dep.PrepareEnv(ctx, r.PathValue("project"), in.Env)
+	})
+}
+
+func (s *server) remove(w http.ResponseWriter, r *http.Request) {
+	var in struct{ Data bool }
+	s.task(w, r, "remover", &in, func(ctx context.Context) (*deploy.Task, error) {
+		return s.dep.PrepareRemove(ctx, r.PathValue("project"), in.Data)
+	})
 }
 
 func (s *server) tags(w http.ResponseWriter, r *http.Request) {

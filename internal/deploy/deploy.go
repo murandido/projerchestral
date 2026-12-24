@@ -60,7 +60,7 @@ type cached struct {
 // Job é a última publicação, em andamento ou terminada.
 type Job struct {
 	ID      int    `json:"id"`
-	Kind    string `json:"kind"` // publish ou create
+	Kind    string `json:"kind"` // publish, create, env ou remove
 	Project string `json:"project"`
 	To      string `json:"to"`
 	State   string `json:"state"` // running, ok ou failed
@@ -91,6 +91,9 @@ type Info struct {
 	Managed bool        `json:"managed"`
 	Reason  string      `json:"reason,omitempty"`
 	URL     string      `json:"url,omitempty"`
+	Created bool        `json:"created"` // nasceu no painel, que pode editar e remover
+	Env     []string    `json:"env"`     // nomes das variáveis; null se não dá para editar
+	Data    bool        `json:"data"`
 	Groups  []GroupInfo `json:"groups"`
 }
 
@@ -145,7 +148,12 @@ func (d *Deployer) Info(ctx context.Context, project string) Info {
 	if err != nil {
 		return Info{Reason: err.Error(), Groups: []GroupInfo{}}
 	}
-	out := Info{Managed: true, URL: readURL(dir), Groups: []GroupInfo{}}
+	created := exists(filepath.Join(dir, metaFile))
+	var env []string
+	if created && usesEnv(body) {
+		env = envNames(dir)
+	}
+	out := Info{Managed: true, URL: readURL(dir), Created: created, Env: env, Data: strings.Contains(string(body), "\nvolumes:\n"), Groups: []GroupInfo{}}
 	hist := readHistory(dir)
 	for _, g := range groups(body) {
 		gi := GroupInfo{Group: g, Previous: previous(hist, g), Tags: []string{}}

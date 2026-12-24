@@ -150,7 +150,7 @@ func (d *Deployer) PrepareCreate(ctx context.Context, in NewProject) (*Creation,
 			return nil, fmt.Errorf("%s ainda não aponta para lugar nenhum; crie o registro no seu provedor de domínio e tente de novo", in.Domain)
 		}
 		c.url = "https://" + in.Domain
-		c.site = fmt.Sprintf("# Criado pelo painel para o projeto %s.\n%s {\n\tencode zstd gzip\n\treverse_proxy %s:%d\n}\n", in.Name, in.Domain, c.target, in.Port)
+		c.site = fmt.Sprintf(siteHeader(in.Name)+"%s {\n\tencode zstd gzip\n\treverse_proxy %s:%d\n}\n", in.Domain, c.target, in.Port)
 	case Private:
 		if port, err = d.freePort(); err != nil {
 			return nil, err
@@ -158,12 +158,11 @@ func (d *Deployer) PrepareCreate(ctx context.Context, in NewProject) (*Creation,
 		c.url = fmt.Sprintf("http://%s:%d", d.cfg.Host, port)
 	}
 	m, _ := json.Marshal(meta{c.url})
-	c.files = map[string]string{"compose.yaml": d.composeFile(in, env != "", port), metaFile: string(m) + "\n"}
-	if env != "" {
-		c.files[envFile] = env
-	}
+	c.files = map[string]string{"compose.yaml": d.composeFile(in, port), metaFile: string(m) + "\n", envFile: env}
 	return c, nil
 }
+
+func siteHeader(name string) string { return "# Criado pelo painel para o projeto " + name + ".\n" }
 
 func (d *Deployer) sitePath(name string) string {
 	return filepath.Join(d.cfg.Sites, name+".caddy")
@@ -187,16 +186,14 @@ func cleanEnv(s string) (string, error) {
 }
 
 // composeFile só recebe valores já conferidos por PrepareCreate.
-func (d *Deployer) composeFile(in NewProject, env bool, port int) string {
+func (d *Deployer) composeFile(in NewProject, port int) string {
 	var b strings.Builder
 	p := func(f string, a ...any) { fmt.Fprintf(&b, f+"\n", a...) }
 	p("# Criado pelo painel. Pode editar à mão; o painel só troca a versão da imagem.")
 	p("services:\n  app:\n    image: %s:%s", in.Image, in.Tag)
 	p("    restart: unless-stopped\n    mem_limit: %dm\n    security_opt: [\"no-new-privileges:true\"]", in.Memory)
 	p("    logging:\n      driver: json-file\n      options: { max-size: 10m, max-file: \"3\" }")
-	if env {
-		p("    env_file:\n      - path: %s\n        format: raw", envFile)
-	}
+	p("    env_file:\n      - path: %s\n        format: raw", envFile)
 	if in.Data != "" {
 		p("    volumes:\n      - \"dados:%s\"", in.Data)
 	}

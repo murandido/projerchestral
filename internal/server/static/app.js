@@ -195,6 +195,8 @@ function drawDetail() {
   const button = (key, text, props) => { const b = el('button', { textContent: text, ...props }); b.dataset.key = key; return b; };
   const publish = v?.groups.length ? [button('publish', fresh ? `Publicar ${fresh.newer}` : 'Trocar versão', { className: fresh ? 'main-btn' : '', disabled: !!busy, onclick: () => choose(p.name, v) })] : [];
   $('d-acts').replaceChildren(...fresh ? publish : [], ...actions.map((a, i) => button(a, busy?.project === p.name && busy.action === a ? VERBS[a].doing : VERBS[a].label, { className: i || fresh ? '' : 'main-btn', disabled: !!busy, onclick: () => act(p.name, a) })), ...fresh ? [] : publish);
+  if (v?.env) $('d-acts').append(button('vars', 'Variáveis', { disabled: !!busy, onclick: () => editVars(p.name, v) }));
+  if (v?.created) $('d-acts').append(button('remove', 'Remover', { disabled: !!busy, onclick: () => remove(p.name, v) }));
   $('d-tabs').replaceChildren(...p.containers.length > 1 ? p.containers.map(x => {
     const b = button('tab ' + x.name, x.name, { onclick: () => { pick({ project: p.name, name: x.name }); draw(); } });
     b.setAttribute('aria-pressed', x.name === picked.name);
@@ -224,7 +226,7 @@ function drawVersion(project) {
     const failed = v.groups.find(g => g.error);
     line.textContent = v.reason ? `Publicação desligada: ${v.reason}.` : `Versão ${v.groups.map(g => g.tag).join(' e ')}` + (failed ? `. Não consegui ver as novas: ${failed.error}.` : v.groups.some(g => g.newer) ? '. Há uma mais nova.' : ', a mais nova.');
   }
-  const mine = job.id && job.kind === 'publish' && job.project === project && !job.closed;
+  const mine = job.id && ['publish', 'env'].includes(job.kind) && job.project === project && !job.closed;
   $('d-job').hidden = !mine;
   if (mine) {
     $('d-job').className = 'job ' + job.state;
@@ -304,6 +306,50 @@ async function follow() {
   follow();
 })();
 
+/* ---------- Variáveis e remoção ---------- */
+
+const KEPT = '••••••';
+async function send(project, action, body, dialog, err) {
+  if (busy) { err.textContent = 'Outra ação está em andamento.'; return; }
+  busy = { project, action: 'publish' };
+  try {
+    job = await (await call(api(project, action), { method: 'POST', headers: { 'X-Projerchestral': '1' }, body: JSON.stringify(body) })).json();
+  } catch (e) {
+    busy = null;
+    err.textContent = e.message;
+    return;
+  }
+  dialog.close();
+  draw();
+  follow();
+}
+function editVars(project, info) {
+  const g = $('vars-form');
+  $('vars-title').textContent = `Variáveis de ${project}`;
+  $('vars-err').textContent = '';
+  g.elements.env.value = info.env.map(k => `${k}=${KEPT}\n`).join('');
+  g.onsubmit = e => { e.preventDefault(); send(project, 'env', { env: g.elements.env.value }, $('vars'), $('vars-err')); };
+  $('vars').showModal();
+}
+// O texto pode ter senhas, então não fica na página depois de fechar.
+$('vars').onclose = () => $('vars-form').reset();
+$('vars-no').onclick = () => $('vars').close();
+function remove(project, info) {
+  const g = $('del-form'), { data, name } = g.elements;
+  g.reset();
+  $('del-title').textContent = `Remover ${project}?`;
+  $('del-text').textContent = 'Apaga o container, as imagens, as variáveis e o endereço.' + (info.data ? ' Os dados ficam guardados, a menos que você marque abaixo.' : '');
+  $('del-err').textContent = '';
+  $('del-data').hidden = !info.data;
+  const check = () => { $('del-name').hidden = !data.checked; $('del-yes').disabled = data.checked && name.value.trim() !== project; };
+  data.onchange = name.oninput = check;
+  check();
+  g.onsubmit = e => { e.preventDefault(); send(project, 'remove', { data: data.checked }, $('del'), $('del-err')); };
+  $('del').showModal();
+  $('del-no').focus();
+}
+$('del-no').onclick = () => $('del').close();
+
 /* ---------- Novo projeto ---------- */
 
 const form = $('new-form'), f = form.elements;
@@ -358,13 +404,13 @@ form.onsubmit = async e => {
   $('new-yes').disabled = false;
 };
 function drawNew() {
-  const on = job.kind === 'create' && !job.closed;
+  const on = ['create', 'remove'].includes(job.kind) && !job.closed;
   $('new-job').hidden = !on;
   if (!on) return;
   $('new-job').className = 'job ' + job.state;
   if ($('new-text').textContent !== job.message) $('new-text').textContent = job.message;
   if ($('new-out').textContent !== job.output) $('new-out').textContent = job.output;
-  $('new-fix').hidden = job.state !== 'failed' || !f.image.value;
+  $('new-fix').hidden = job.kind !== 'create' || job.state !== 'failed' || !f.image.value;
   $('new-close').hidden = job.state === 'running';
 }
 

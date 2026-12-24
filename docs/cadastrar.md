@@ -31,7 +31,7 @@ O certificado HTTPS é pedido pelo Caddy depois disso, e o painel não acompanha
 
 Opcional, para quem já usa o Caddy em um container. Ele precisa:
 
-1. estar em uma rede do Docker chamada `web`;
+1. estar na rede do Docker indicada em `PROJERCHESTRAL_PROXY_NETWORK` (`web`, se nada for dito). Se outros programas já usam essa rede, crie uma só para os projetos do painel, para uns não alcançarem os outros;
 2. ter `import /etc/caddy/sites/*.caddy` no Caddyfile;
 3. montar `/srv/sites` em `/etc/caddy/sites`.
 
@@ -43,21 +43,17 @@ sudo install -d -m 2770 -o "$USER" -g projerchestral /srv/sites
 
 Confira o nome do container do Caddy em `PROJERCHESTRAL_CADDY`. Só crie a pasta quando o Caddy for usá-la, porque é ela que libera a opção no painel. Depois de criar, reinicie o painel.
 
-## Mudar ou remover depois
+## Mudar as variáveis
 
-O painel ainda não edita nem remove projetos. As variáveis ficam em `/srv/apps/NOME/app.env`. Depois de editar:
+O botão **Variáveis** mostra só os nomes. Cada valor guardado aparece como `••••••`: deixe assim para manter, escreva outro para trocar, ou apague a linha para tirar a variável. O projeto reinicia, e um projeto parado é ligado. Se ele não subir, as variáveis anteriores voltam.
 
-```bash
-cd /srv/apps/NOME && docker compose up -d
-```
+## Remover
 
-Para remover, se for público apague primeiro `/srv/sites/NOME.caddy` e recarregue o Caddy. Depois:
+O botão **Remover** desliga o domínio e apaga o container, as imagens e a pasta do projeto. Os dados ficam no volume `NOME_dados`, e um projeto novo com o mesmo nome e a mesma pasta de dados volta a usá-los. Para apagar os dados junto, marque a opção e digite o nome do projeto. Isso não tem volta.
 
-```bash
-cd /srv/apps/NOME && docker compose down
-```
+Se você colocou outros arquivos na pasta, eles ficam. O registro do domínio no provedor também fica, e é bom apagá-lo por lá.
 
-Apague a pasta em seguida. O volume de dados `NOME_dados` continua no disco até você apagá-lo.
+Os dois botões só aparecem em projetos criados pelo painel.
 
 ## Projeto de teste
 
