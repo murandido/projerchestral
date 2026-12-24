@@ -335,7 +335,7 @@ func TestBuildVersions(t *testing.T) {
 	}
 }
 
-// O M80 e outros arquivos grandes podem ser conferidos com COMPOSE_TESTE=arquivo.
+// Arquivos grandes de verdade podem ser conferidos com COMPOSE_TESTE=arquivo.
 func TestRealFile(t *testing.T) {
 	file := os.Getenv("COMPOSE_TESTE")
 	if file == "" {
