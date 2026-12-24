@@ -51,6 +51,8 @@ Sem `healthcheck`, o painel só consegue ver se o container ficou ligado. Com el
 5. Se não ficarem, restaura o arquivo, sobe a versão anterior e mostra o motivo.
 6. Se ficarem, apaga as imagens antigas daquele projeto. Ficam a atual, a anterior e as que outro container usa.
 
+Com o [deploy automático](github.md#deploy-automático) ligado, o painel faz isso sozinho quando surge uma versão nova.
+
 Para voltar uma versão, escolha a que aparece marcada como **anterior**.
 
 Imagens do mesmo dono com a mesma versão no `compose.yaml` mudam juntas. Imagens de outros registros, como `postgres:16-alpine`, não são tocadas.
@@ -59,17 +61,11 @@ Imagens do mesmo dono com a mesma versão no `compose.yaml` mudam juntas. Imagen
 
 - **O banco não volta.** Se a versão nova alterou o banco, a anterior sobe com o banco já alterado.
 - **O projeto reinicia.** Há alguns segundos fora do ar.
-- **Containers que rodam uma vez e terminam**, como os de migração, podem ser vistos como falha.
+- **Containers que rodam uma vez e terminam**, como os de migração, precisam que outro dependa deles com `service_completed_successfully`. Sem isso, podem ser vistos como falha.
 - **Variável ou digest na linha da imagem** (`${TAG}`, `@sha256:`) não são trocados.
 - **Não reinicie nem atualize o painel no meio de uma publicação.** Ela é interrompida, e o projeto pode ficar na versão nova sem conferência.
 - A lista mostra até 20 versões, e `latest` fica de fora. Qualquer outra pode ser digitada.
 
 ## Imagens privadas
 
-Crie no GitHub um token clássico só com `read:packages` e entre com ele no usuário do painel. O comando pede o token sem mostrá-lo:
-
-```bash
-sudo -u projerchestral env HOME=/var/lib/projerchestral DOCKER_CONFIG=/var/lib/projerchestral docker login ghcr.io -u SEU_USUARIO
-```
-
-O token fica em `/var/lib/projerchestral/config.json`, que só o painel e o root leem.
+Guarde um token em **Novo projeto**, **Acesso ao GitHub**, como em [Trazer do GitHub](github.md#acesso-ao-github). Ele fica em `/var/lib/projerchestral/config.json`, que só o painel e o root leem.

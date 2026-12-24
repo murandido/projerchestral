@@ -15,6 +15,8 @@ function el(tag, props = {}, ...kids) {
 const num = (n, d) => n.toLocaleString('pt-BR', { maximumFractionDigits: d, minimumFractionDigits: d });
 const size = b => b >= 1e9 ? num(b / 1e9, 1) + ' GB' : num(b / 1e6, 0) + ' MB';
 const pct = v => v == null ? '...' : num(v, 1) + '%';
+// Um commit inteiro não cabe em botão. O nome completo continua na lista de versões.
+const short = tag => /^[0-9a-f]{40}$/.test(tag) ? tag.slice(0, 7) : tag;
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const running = c => c.state === 'running';
 
@@ -60,7 +62,7 @@ function projectHealth(p) {
 function image(name) {
   if (name.startsWith('sha256:')) return name.slice(7, 19);
   const [, repo, tag] = name.split('@')[0].match(/([^/:]+)(?::([^/]+))?$/) || [, name];
-  return tag ? `${repo} ${tag}` : repo;
+  return tag ? `${repo} ${short(tag)}` : repo;
 }
 
 /* ---------- API ---------- */
@@ -193,7 +195,7 @@ function drawDetail() {
   $('d-name').textContent = p.name;
   const focused = document.activeElement?.closest('#d-acts, #d-tabs') ? document.activeElement.dataset.key : null;
   const button = (key, text, props) => { const b = el('button', { textContent: text, ...props }); b.dataset.key = key; return b; };
-  const publish = v?.groups.length ? [button('publish', fresh ? `Publicar ${fresh.newer}` : 'Trocar versão', { className: fresh ? 'main-btn' : '', disabled: !!busy, onclick: () => choose(p.name, v) })] : [];
+  const publish = v?.groups.length ? [button('publish', fresh ? `Publicar ${short(fresh.newer)}` : 'Trocar versão', { className: fresh ? 'main-btn' : '', disabled: !!busy, onclick: () => choose(p.name, v) })] : [];
   $('d-acts').replaceChildren(...fresh ? publish : [], ...actions.map((a, i) => button(a, busy?.project === p.name && busy.action === a ? VERBS[a].doing : VERBS[a].label, { className: i || fresh ? '' : 'main-btn', disabled: !!busy, onclick: () => act(p.name, a) })), ...fresh ? [] : publish);
   if (v?.env) $('d-acts').append(button('vars', 'Variáveis', { disabled: !!busy, onclick: () => editVars(p.name, v) }));
   if (v?.created) $('d-acts').append(button('remove', 'Remover', { disabled: !!busy, onclick: () => remove(p.name, v) }));
@@ -224,9 +226,10 @@ function drawVersion(project) {
   if (v?.url && link.textContent !== v.url) { link.href = v.url; link.textContent = v.url; }
   if (v) {
     const failed = v.groups.find(g => g.error);
-    line.textContent = v.reason ? `Publicação desligada: ${v.reason}.` : `Versão ${v.groups.map(g => g.tag).join(' e ')}` + (failed ? `. Não consegui ver as novas: ${failed.error}.` : v.groups.some(g => g.newer) ? '. Há uma mais nova.' : ', a mais nova.');
+    line.textContent = v.reason ? `Publicação desligada: ${v.reason}.` : `Versão ${v.groups.map(g => short(g.tag)).join(' e ')}` + (failed ? `. Não consegui ver as novas: ${failed.error}.` : v.groups.some(g => g.newer) ? '. Há uma mais nova.' : ', a mais nova.');
   }
-  const mine = job.id && ['publish', 'env'].includes(job.kind) && job.project === project && !job.closed;
+  drawAuto(project, v);
+  const mine = job.id && ['publish', 'env', 'sync'].includes(job.kind) && job.project === project && !job.closed;
   $('d-job').hidden = !mine;
   if (mine) {
     $('d-job').className = 'job ' + job.state;
@@ -292,6 +295,7 @@ async function follow() {
   await load();
   if (created && job.state === 'ok') {
     $('new-form').reset();
+    clearImport();
     if (state.projects.some(p => p.name === created)) { pick({ project: created, name: worstOf(state.projects.find(p => p.name === created)).name }); draw(); }
   }
   if (versions.of === job.project) readVersions(job.project);
@@ -305,6 +309,49 @@ async function follow() {
   drawNew();
   follow();
 })();
+
+// O deploy automático começa na VPS, sem ninguém clicar.
+async function watchJob() {
+  let now;
+  try { now = await (await call('/api/job')).json(); } catch { return; }
+  if (busy || now.id === job.id) return;
+  job = now;
+  if (job.state === 'running') { busy = { project: job.project, action: 'publish' }; follow(); }
+  else if (versions.of === job.project) readVersions(job.project);
+}
+
+/* ---------- Deploy automático ---------- */
+
+function drawAuto(project, v) {
+  const group = v?.groups.find(g => !g.error) || v?.groups[0], box = $('d-auto').firstChild, a = v?.auto;
+  $('d-auto').hidden = !group;
+  $('d-drift').hidden = !v?.drifted;
+  $('d-sync').disabled = !!busy;
+  $('d-sync').onclick = () => sync(project);
+  if (!group) return;
+  box.checked = a.on;
+  box.disabled = !!busy;
+  $('d-auto').className = 'check' + (a.failed || a.error ? ' bad' : '');
+  const at = a.checked ? ` Última consulta às ${new Date(a.checked).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}.` : '';
+  $('d-auto-text').textContent = !a.on ? 'Desligado. Versões novas esperam você publicar.' : a.failed ? `A ${short(a.failed)} não subiu e não será tentada de novo. ${a.message}` : a.error ? `Não consegui ver as versões: ${a.error}.` : 'Olha o GitHub a cada minuto.' + at;
+  box.onchange = async () => {
+    const on = box.checked;
+    box.disabled = true;
+    try { await call(api(project, 'auto'), { method: 'POST', headers: { 'X-Projerchestral': '1' }, body: JSON.stringify({ on, repo: group.repos[0] }) }); }
+    catch (e) { box.checked = !on; toast(e.message); }
+    box.disabled = false;
+    readVersions(project);
+  };
+}
+async function sync(project) {
+  if (busy || !await ask(`Atualizar ${project}?`, 'O painel relê o arquivo do repositório e reinicia o que mudou. Se não subir, o anterior volta.', 'Atualizar')) return;
+  busy = { project, action: 'publish' };
+  draw();
+  try { job = await (await call(api(project, 'sync'), { method: 'POST', headers: { 'X-Projerchestral': '1' }, body: '{}' })).json(); }
+  catch (e) { busy = null; draw(); return toast(e.message); }
+  draw();
+  follow();
+}
 
 /* ---------- Variáveis e remoção ---------- */
 
@@ -353,21 +400,25 @@ $('del-no').onclick = () => $('del').close();
 /* ---------- Novo projeto ---------- */
 
 const form = $('new-form'), f = form.elements;
+const imp = $('imp-form'), g = imp.elements;
 let options = {};
 (async () => {
   try { options = await (await call('/api/options')).json(); } catch { return; }
   $('add').hidden = !options.create;
-  for (const r of f.access) if (r.value !== 'none' && !options[r.value]) { r.disabled = true; r.nextSibling.textContent += ' (não configurado)'; }
+  for (const r of [...f.access, ...g.access]) if (r.value !== 'none' && !options[r.value]) { r.disabled = true; r.nextSibling.textContent += ' (não configurado)'; }
   access();
 })();
 function access() {
-  if (!f.access.value) [...f.access].find(r => !r.disabled).checked = true;
+  for (const e of [f, g]) if (!e.access.value) [...e.access].find(r => !r.disabled).checked = true;
   const a = f.access.value;
   $('new-domain').hidden = !(f.domain.required = a === 'public');
   $('new-port').hidden = !(f.port.required = a !== 'none');
 }
 for (const r of f.access) r.onchange = access;
-$('add').onclick = $('new-fix').onclick = () => { access(); $('new-err').textContent = ''; $('new').showModal(); };
+let lastForm = 'imp'; // de qual formulário veio o último cadastro
+const openNew = () => { access(); $('new-err').textContent = ''; $('new').showModal(); };
+$('add').onclick = openImport;
+$('new-fix').onclick = () => lastForm === 'imp' ? openImport() : openNew();
 $('new-no').onclick = () => $('new').close();
 $('new-close').onclick = () => { job.closed = true; drawNew(); };
 // Preencher a imagem já traz as versões e sugere o nome.
@@ -390,6 +441,7 @@ form.onsubmit = async e => {
   e.preventDefault();
   if (busy) { $('new-err').textContent = 'Outra ação está em andamento.'; return; }
   const v = Object.fromEntries(new FormData(form)), text = k => v[k].trim();
+  lastForm = 'new';
   busy = { project: text('name'), action: 'publish' };
   $('new-yes').disabled = true;
   try {
@@ -410,9 +462,181 @@ function drawNew() {
   $('new-job').className = 'job ' + job.state;
   if ($('new-text').textContent !== job.message) $('new-text').textContent = job.message;
   if ($('new-out').textContent !== job.output) $('new-out').textContent = job.output;
-  $('new-fix').hidden = job.kind !== 'create' || job.state !== 'failed' || !f.image.value;
+  $('new-fix').hidden = job.kind !== 'create' || job.state !== 'failed' || !(lastForm === 'imp' ? g.name.value : f.image.value);
   $('new-close').hidden = job.state === 'running';
 }
+
+/* ---------- Trazer do GitHub ---------- */
+
+let src = null, setup = null, asked = 0;
+const chosen = () => [...$('imp-services').querySelectorAll(':checked')].map(i => i.value);
+async function openImport() {
+  access();
+  $('imp-err').textContent = '';
+  drawImport();
+  $('imp').showModal();
+  if (!src) g.repo.focus();
+  if (src && !setup?.tags.length) readSetup();
+  readAccess();
+}
+async function readAccess() {
+  try {
+    const a = await (await call('/api/github')).json();
+    $('imp-repos').replaceChildren(...a.repos.map(r => el('option', { value: r.full_name })));
+    const say = on => on ? 'já liberado' : 'não liberado';
+    $('gh-repos').textContent = say(a.access.repos);
+    $('gh-images').textContent = say(a.access.images);
+    if (a.error) $('gh-msg').textContent = a.error[0].toUpperCase() + a.error.slice(1) + '.';
+  } catch { /* o campo continua valendo sem a lista */ }
+}
+function clearImport() {
+  imp.reset();
+  src = setup = null;
+  $('imp-body').hidden = true;
+  $('imp-hint').textContent = '';
+}
+async function readRepo(file = '') {
+  const repo = g.repo.value.trim(), mine = ++asked;
+  if (!repo) return g.repo.focus();
+  $('imp-hint').className = 'hint';
+  $('imp-hint').textContent = 'Lendo o repositório';
+  $('imp-read').disabled = true;
+  $('imp-yes').disabled = true;
+  try {
+    const s = await (await call(`/api/github/source?repo=${encodeURIComponent(repo)}&file=${encodeURIComponent(file)}`)).json();
+    if (mine !== asked) return;
+    if (src?.repo !== s.repo) { g.env.value = ''; g.name.value = s.repo.split('/')[1].toLowerCase().replace(/[^a-z0-9_-]/g, '-').replace(/^[_-]+/, '').slice(0, 40); }
+    src = s;
+    setup = null;
+    g.repo.value = s.repo;
+    $('imp-hint').textContent = '';
+    g.file.replaceChildren(...s.files.map(x => el('option', { value: x, textContent: x, selected: x === s.file })));
+    const guess = s.profiles.find(p => /^prod/.test(p)) || s.profiles.find(p => !/dev|test|local/.test(p)) || s.profiles[0];
+    g.profile.replaceChildren(...s.profiles.map(p => el('option', { value: p, textContent: p, selected: p === guess })));
+    if (s.error) { $('imp-hint').className = 'hint bad'; $('imp-hint').textContent = s.error[0].toUpperCase() + s.error.slice(1) + '.'; }
+    drawServices();
+  } catch (e) {
+    if (mine !== asked) return;
+    src = null;
+    $('imp-hint').className = 'hint bad';
+    $('imp-hint').textContent = e.message;
+    drawImport();
+  } finally { $('imp-read').disabled = false; }
+}
+function drawServices() {
+  const list = src.services.filter(s => !s.profiles.length || s.profiles.includes(g.profile.value));
+  $('imp-services').replaceChildren(...list.map(s => {
+    const what = s.blocked ? `Fica de fora: ${s.blocked}.` : s.build ? 'Montado pelo GitHub' : s.image + (s.follows ? ', do projeto' : '');
+    return el('label', {}, el('input', { type: 'checkbox', value: s.name, checked: !s.blocked, disabled: !!s.blocked, onchange: pickServices }), el('span', {}, s.name, el('small', { textContent: what })));
+  }));
+  pickServices();
+}
+function pickServices() {
+  const names = chosen(), list = src.services.filter(s => names.includes(s.name));
+  // Troca a lista de variáveis sem perder o que já foi digitado.
+  const typed = new Map();
+  for (const l of g.env.value.split('\n')) { const m = l.match(/^\s*(?!#)([^=]+?)\s*=(.*)$/); if (m) typed.set(m[1], m[2]); }
+  const lines = [], done = new Set();
+  for (const v of list.flatMap(s => s.vars).sort((a, b) => a.optional - b.optional)) {
+    if (done.has(v.name)) continue;
+    done.add(v.name);
+    lines.push(typed.has(v.name) ? `${v.name}=${typed.get(v.name)}` : v.optional ? `# ${v.name}=` : `${v.name}=`);
+  }
+  for (const [k, v] of typed) if (!done.has(k) && v) lines.push(`${k}=${v}`);
+  g.env.value = lines.join('\n');
+  // Quem tem porta conhecida e não é banco costuma ser quem responde.
+  const before = g.service.value, score = s => (s.port ? 2 : 0) + (/web|front|site|app/.test(s.name) ? 4 : /api|server/.test(s.name) ? 1 : 0) - (/postgres|mysql|maria|redis|mongo/.test(s.image) ? 9 : 0);
+  const best = names.includes(before) ? before : [...list].sort((a, b) => score(b) - score(a))[0]?.name;
+  g.service.replaceChildren(...list.map(s => el('option', { value: s.name, textContent: s.name, selected: s.name === best })));
+  if (best !== before || !g.port.value) g.port.value = list.find(s => s.name === best)?.port || '';
+  setup = null;
+  readSetup();
+}
+let setupTimer;
+async function readSetup() {
+  clearTimeout(setupTimer);
+  const mine = ++asked, services = chosen();
+  drawImport();
+  if (!src || src.error || !services.length) return;
+  try {
+    const s = await (await call('/api/github/setup', { method: 'POST', headers: { 'X-Projerchestral': '1' }, body: JSON.stringify({ repo: src.repo, file: src.file, services, releases: !!g.releases.value }) })).json();
+    if (mine !== asked) return;
+    const old = g.tag.value;
+    setup = s;
+    g.tag.replaceChildren(...s.tags.map((t, i) => el('option', { value: t, textContent: t + (i ? '' : ', a mais nova'), selected: t === old })));
+  } catch (e) { if (mine === asked) $('imp-err').textContent = e.message; }
+  drawImport();
+  // Enquanto o GitHub monta a primeira imagem, continua olhando.
+  if ($('imp').open && setup?.images.length && !setup.tags.length) setupTimer = setTimeout(readSetup, 10000);
+}
+function drawImport() {
+  $('imp-body').hidden = !src;
+  if (!src) { $('imp-yes').disabled = true; return; }
+  $('imp-rest').hidden = !!src.error;
+  $('imp-profile').hidden = !src.profiles.length;
+  $('imp-data').hidden = /\.ya?ml$/.test(src.file);
+  $('imp-branch').textContent = `A cada push na ${src.branch}`;
+  const none = setup && !setup.images.length, ready = none || !!setup?.tags.length, flow = setup?.workflow && !ready;
+  $('imp-setup').hidden = !!none || !chosen().length;
+  $('imp-flow').hidden = !flow || setup.installed;
+  $('imp-tag').hidden = $('imp-auto').hidden = !ready || !!none;
+  $('imp-unlock').hidden = ready || !setup?.error;
+  if (setup?.url) $('imp-open').href = setup.url;
+  $('imp-status').textContent = !setup ? 'Procurando as imagens' : ready ? `${setup.images.length > 1 ? 'Imagens prontas' : 'Imagem pronta'} no GitHub.`
+    : flow && !setup.installed ? 'Falta ensinar o GitHub a montar a imagem. Abra o arquivo pronto, confirme em Commit changes e volte aqui. A tela segue sozinha quando a imagem ficar pronta. Se o build terminar e nada mudar, a imagem é privada: libere a leitura abaixo.'
+    : setup.error ? `${setup.error[0].toUpperCase()}${setup.error.slice(1)}. Continuo olhando.` : 'O GitHub ainda não montou nenhuma versão. Continuo olhando.';
+  const a = g.access.value;
+  $('imp-domain').hidden = !(g.domain.required = a === 'public');
+  $('imp-door').hidden = !(g.port.required = a !== 'none');
+  $('imp-yes').disabled = !!src.error || !ready || !chosen().length;
+}
+g.repo.onchange = () => { if (g.repo.value.trim() !== src?.repo) readRepo(); };
+g.repo.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); readRepo(); } };
+$('imp-read').onclick = () => readRepo();
+g.file.onchange = () => readRepo(g.file.value);
+g.profile.onchange = drawServices;
+g.service.onchange = () => { g.port.value = src.services.find(s => s.name === g.service.value)?.port || ''; };
+for (const r of g.releases) r.onchange = readSetup;
+for (const r of g.access) r.onchange = drawImport;
+$('imp-copy').onclick = async () => { try { await navigator.clipboard.writeText(setup.workflow); toast('Copiado. O caminho é .github/workflows/projerchestral.yml'); } catch { toast('O navegador não deixou copiar.'); } };
+$('imp-no').onclick = () => $('imp').close();
+$('imp').onclose = () => clearTimeout(setupTimer);
+$('imp-image').onclick = () => { $('imp').close(); openNew(); };
+$('imp-access').onclick = $('imp-unlock').onclick = () => { $('gh-form').reset(); $('gh-msg').textContent = ''; readAccess(); $('gh').showModal(); };
+$('gh-no').onclick = () => $('gh').close();
+$('gh').onclose = () => { $('gh-form').reset(); if (src) readSetup(); };
+$('gh-form').onsubmit = async e => {
+  e.preventDefault();
+  $('gh-yes').disabled = true;
+  $('gh-msg').className = 'hint';
+  $('gh-msg').textContent = 'Conferindo com o GitHub';
+  try {
+    await call('/api/github/token', { method: 'POST', headers: { 'X-Projerchestral': '1' }, body: JSON.stringify({ token: $('gh-form').elements.token.value }) });
+    $('gh-form').reset();
+    $('gh-msg').textContent = 'Guardado.';
+    readAccess();
+  } catch (err) { $('gh-msg').className = 'hint bad'; $('gh-msg').textContent = err.message; }
+  $('gh-yes').disabled = false;
+};
+imp.onsubmit = async e => {
+  e.preventDefault();
+  if (busy) { $('imp-err').textContent = 'Outra ação está em andamento.'; return; }
+  const a = g.access.value, name = g.name.value.trim();
+  lastForm = 'imp';
+  busy = { project: name, action: 'publish' };
+  $('imp-err').textContent = '';
+  $('imp-yes').disabled = true;
+  try {
+    job = await (await call('/api/import', { method: 'POST', headers: { 'X-Projerchestral': '1' }, body: JSON.stringify({ repo: src.repo, file: src.file, services: chosen(), profile: g.profile.value, service: a === 'none' ? '' : g.service.value, name, tag: g.tag.value, access: a, domain: a === 'public' ? g.domain.value.trim() : '', port: a === 'none' ? 0 : +g.port.value, data: $('imp-data').hidden ? '' : g.data.value.trim(), memory: +g.memory.value, env: g.env.value, auto: g.auto.checked }) })).json();
+    $('imp').close();
+    draw();
+    follow();
+  } catch (err) {
+    busy = null;
+    $('imp-err').textContent = err.message;
+  }
+  $('imp-yes').disabled = false;
+};
 
 // Em tela estreita o projeto abre por cima da lista, e o voltar do celular fecha.
 const narrow = matchMedia('(max-width:900px)');
@@ -540,7 +764,7 @@ async function load() {
   connection('');
 }
 (async function tick() {
-  if (!document.hidden && (!busy || busy.action === 'publish')) await load();
+  if (!document.hidden && (!busy || busy.action === 'publish')) { await load(); if (!busy) await watchJob(); }
   setTimeout(tick, EVERY);
 })();
 document.addEventListener('visibilitychange', () => { if (!document.hidden && !busy) load(); });

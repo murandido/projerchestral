@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -18,7 +19,9 @@ import (
 type item struct{ project, name, image, state, health string }
 
 var (
-	imageRE = regexp.MustCompile(`image: (\S+)`)
+	imageRE   = regexp.MustCompile(`image: "?([^\s"]+)`)
+	serviceRE = regexp.MustCompile(`(?m)^  (\S+):\n(?:    .*\n)*?    image: "([^"]+)"`)
+	building  time.Time // quando alguém procurou a imagem do voce/site
 
 	mu    sync.Mutex
 	items = []*item{
@@ -36,6 +39,16 @@ func Registry() http.Handler {
 	mux.HandleFunc("GET /token", func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, `{"token":"demo"}`) })
 	mux.HandleFunc("GET /v2/{owner}/{app}/tags/list", func(w http.ResponseWriter, r *http.Request) {
 		tags := map[string]string{"loja-api": `"1.3.0","1.4.0","1.4.1","1.4.2","1.5.0"`, "agenda": `"2.0.0","2.0.1"`, "notas": `"0.3.0"`, "blog": `"1.0.0","1.1.0"`}
+		tags["portal-api"], tags["portal-web"] = `"build-41-9c1d2e3","build-42-a8dc60b"`, `"build-41-9c1d2e3","build-42-a8dc60b"`
+		mu.Lock()
+		if r.PathValue("app") == "site" {
+			if building.IsZero() {
+				building = time.Now()
+			} else if time.Since(building) > 8*time.Second {
+				tags["site"] = `"build-1-0f3b7aa"`
+			}
+		}
+		mu.Unlock()
 		if tags[r.PathValue("app")] == "" {
 			w.WriteHeader(http.StatusNotFound)
 			return
@@ -63,6 +76,12 @@ func Apps(dir string) error {
 
 // Run finge o comando docker. A versão 1.4.1 nunca sobe, para mostrar a volta automática.
 func Run(_ context.Context, dir, project string, args ...string) (string, error) {
+	if slices.Contains(args, "--no-interpolate") { // ler um compose não mexe em nada
+		cmd := exec.Command("docker", append([]string{"compose", "-p", project}, args[1:]...)...)
+		cmd.Dir = dir
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
 	time.Sleep(1500 * time.Millisecond)
 	if args[0] != "compose" || args[1] == "config" {
 		return "", nil
@@ -88,6 +107,12 @@ func Run(_ context.Context, dir, project string, args ...string) (string, error)
 		if i.project == project && strings.HasPrefix(i.image, "ghcr.io/") {
 			i.image, i.state, i.health, found = image, "running", "healthy", true
 		}
+	}
+	if many := serviceRE.FindAllStringSubmatch(string(body), -1); !found && len(many) > 0 {
+		for _, m := range many {
+			items = append(items, &item{project, project + "-" + m[1] + "-1", m[2], "running", "healthy"})
+		}
+		return "", nil
 	}
 	if !found {
 		items = append(items, &item{project, project + "-app-1", image, "running", "healthy"})

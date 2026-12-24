@@ -18,21 +18,13 @@ jobs:
       IMAGE: ghcr.io/${{ github.repository_owner }}/projerchestral-exemplo
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
-        with:
-          go-version: stable
-          cache: false
       - run: echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
         env:
           TOKEN: ${{ github.token }}
       - run: docker buildx create --use
       - run: |
-          mkdir -p exemplo/dist/data && touch exemplo/dist/data/.keep
           for v in 1.0.0 1.1.0 2.0.0-quebrada; do
-            for a in amd64 arm64; do
-              CGO_ENABLED=0 GOARCH=$a go build -trimpath -ldflags "-s -w -X main.version=$v" -o exemplo/dist/exemplo-$a ./exemplo
-            done
-            docker buildx build --push --platform linux/amd64,linux/arm64 \
+            docker buildx build --push --platform linux/amd64,linux/arm64 --build-arg "VERSION=$v" \
               --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
               -t "$IMAGE:$v" exemplo
           done

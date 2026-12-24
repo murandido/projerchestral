@@ -136,3 +136,17 @@ dialog .hint{font-size:15px;margin:-8px 0 16px}dialog .hint:empty{display:none}d
 }
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 #d-acts{gap:8px}#d-acts button{padding-inline:13px}
+
+#imp{width:min(640px,calc(100vw - 32px))}#gh{width:min(520px,calc(100vw - 32px))}
+.join{display:flex;gap:10px;margin:-10px 0 16px}.join input{flex:1;min-width:0;min-height:44px;padding:0 14px;border:1px solid var(--borda);border-radius:0;background:var(--garrafa);color:var(--marfim);font:500 15px var(--codigo);letter-spacing:-.03em}.join ::placeholder{color:#7f9f90;opacity:1}
+.box{margin-bottom:18px;padding:16px;border:1px solid var(--linha);background:var(--fundo)}
+dialog .box p{margin:0 0 14px;color:var(--marfim)}dialog .box p.small{margin:6px 0 0;font-size:14px;color:var(--nevoa)}.box>:last-child{margin-bottom:0}.box .options{max-height:none}
+.box .check{margin:0}.box .acts+.field,.box div+.field{margin-top:16px}
+.options input,.check input{flex:none}.box .plain{margin:0}.box .plain:has([hidden]){display:none}
+.check small{display:block;font-size:14px;color:var(--nevoa)}.check{padding:6px 0}
+.btn{display:inline-flex;align-items:center;min-height:44px;padding:0 18px;font:620 16px/1 var(--texto);text-decoration:none}.btn.main-btn:hover{background:#fff}
+.plain{margin-top:14px;gap:0 24px}.plain button{border:0;padding:0;color:var(--folha);font-weight:500;font-size:15px;text-decoration:underline}.plain button:hover:not(:disabled){background:none;color:var(--marfim)}
+#imp-services label{padding-block:8px}#imp-services span{min-width:0;overflow-wrap:anywhere}#imp-services small{display:block;font-size:14px;color:var(--nevoa)}#imp-services label:has(:disabled){color:var(--nevoa);cursor:default}
+#imp-services{max-height:300px}
+#d-auto{margin:10px 0 0;cursor:pointer}#d-auto.bad small{color:#ff8e70}
+.note{margin-top:12px;padding:12px 14px;border:1px solid var(--latao);font-size:15px}.note button{display:block;margin-top:10px}

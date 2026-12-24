@@ -7,6 +7,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -14,6 +15,8 @@ import (
 // Kept é o que a tela mostra no lugar de um valor guardado. Recebido de volta,
 // significa "não mudei este".
 const Kept = "••••••"
+
+var anyImageRE = regexp.MustCompile(`(?m)^    image: "([^"$]+)"$`)
 
 // Task é uma mudança já conferida em um projeto criado pelo painel.
 type Task struct {
@@ -99,13 +102,17 @@ func (d *Deployer) PrepareEnv(ctx context.Context, project, text string) (*Task,
 	if err != nil {
 		return nil, err
 	}
-	if !usesEnv(body) {
+	imp := readMeta(dir).Import
+	if imp == nil && !usesEnv(body) {
 		return nil, errors.New("o compose.yaml deste projeto não usa o " + envFile)
 	}
 	path := filepath.Join(dir, envFile)
 	old, err := os.ReadFile(path)
 	if err != nil {
 		return nil, errors.New("não consegui ler as variáveis atuais")
+	}
+	if imp != nil {
+		text = unquoteEnv(text)
 	}
 	next, err := mergeEnv(string(old), text)
 	if err != nil {
@@ -114,37 +121,13 @@ func (d *Deployer) PrepareEnv(ctx context.Context, project, text string) (*Task,
 	if next == string(old) {
 		return nil, errors.New("nada mudou nas variáveis")
 	}
+	files := map[string]string{envFile: next}
+	if imp != nil {
+		files[dotEnv] = dotEnvFile(next)
+	}
 	return &Task{"env", project, "Aplicando as variáveis", func(ctx context.Context) (string, string, error) {
-		return d.setEnv(ctx, dir, project, path, old, []byte(next))
+		return d.swap(ctx, dir, project, files, "Variáveis aplicadas.", "as variáveis anteriores")
 	}}, nil
-}
-
-func (d *Deployer) setEnv(ctx context.Context, dir, project, path string, old, next []byte) (msg, out string, err error) {
-	up := func() (string, error) {
-		c, cancel := context.WithTimeout(ctx, 4*time.Minute)
-		defer cancel()
-		return d.cfg.Run(c, dir, project, "compose", "up", "-d", "--wait", "--wait-timeout", "120")
-	}
-	if err := os.WriteFile(path, next, 0o660); err != nil {
-		os.WriteFile(path, old, 0o660)
-		return "Não consegui gravar as variáveis. Nada mudou.", "", err
-	}
-	before, _ := d.fallen(ctx, project)
-	if out, err = up(); err == nil {
-		err = d.stays(ctx, project, before)
-	}
-	if err == nil {
-		return "Variáveis aplicadas.", "", nil
-	}
-	out += "\n" + d.failedLogs(ctx, project)
-	d.set(func(j *Job) { j.Message = "O projeto não subiu. Voltando as variáveis" })
-	if werr := os.WriteFile(path, old, 0o660); werr != nil {
-		return "O projeto não subiu e não consegui restaurar as variáveis.", out, errors.Join(err, werr)
-	}
-	if o, rerr := up(); rerr != nil {
-		return "O projeto não subiu, nem com as variáveis anteriores.", out + "\n" + o, errors.Join(err, rerr)
-	}
-	return "O projeto não subiu com as variáveis novas. As anteriores voltaram.", out, err
 }
 
 // PrepareRemove confere a remoção. Com data, o volume de dados também é apagado.
@@ -203,7 +186,13 @@ func (d *Deployer) remove(ctx context.Context, dir, project string, body []byte,
 			}
 		}
 	}
-	for _, f := range []string{"compose.yaml", envFile, historyFile, metaFile} {
+	if readMeta(dir).Import != nil {
+		// Imagens de terceiros, como a do banco. As do ghcr.io já saíram acima.
+		for _, m := range anyImageRE.FindAllSubmatch(body, -1) {
+			d.dk.RemoveImage(c, string(m[1]))
+		}
+	}
+	for _, f := range []string{"compose.yaml", envFile, dotEnv, autoFile, historyFile, metaFile} {
 		if e := os.Remove(filepath.Join(dir, f)); e != nil && !errors.Is(e, os.ErrNotExist) {
 			return project + " saiu do ar, mas não consegui apagar os arquivos em " + dir + ".", "", e
 		}

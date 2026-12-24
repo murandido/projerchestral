@@ -1,6 +1,8 @@
 # Cadastrar projetos
 
-O botão **Novo projeto** cria a pasta, baixa a imagem, sobe o container e, se for público, liga o domínio. Serve para projetos de um container. Para os maiores, escreva o `compose.yaml` à mão, como em [Publicar versões](publicar.md).
+Para trazer um projeto de um repositório, com um ou vários containers, veja [Trazer do GitHub](github.md).
+
+Esta página trata de quem já tem a imagem pronta. Em **Novo projeto**, clique em **Usar uma imagem pronta**. O painel cria a pasta, baixa a imagem, sobe o container e, se for público, liga o domínio.
 
 ## O formulário
 
@@ -49,7 +51,7 @@ O botão **Variáveis** mostra só os nomes. Cada valor guardado aparece como `�
 
 ## Remover
 
-O botão **Remover** desliga o domínio e apaga o container, as imagens e a pasta do projeto. Os dados ficam no volume `NOME_dados`, e um projeto novo com o mesmo nome e a mesma pasta de dados volta a usá-los. Para apagar os dados junto, marque a opção e digite o nome do projeto. Isso não tem volta.
+O botão **Remover** desliga o domínio e apaga o container, as imagens e a pasta do projeto. Os dados ficam nos volumes do projeto, como `NOME_dados`, e um projeto novo com o mesmo nome volta a usá-los. Para apagar os dados junto, marque a opção e digite o nome do projeto. Isso não tem volta.
 
 Se você colocou outros arquivos na pasta, eles ficam. O registro do domínio no provedor também fica, e é bom apagá-lo por lá.
 

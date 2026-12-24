@@ -35,11 +35,54 @@ type server struct {
 	act chan struct{} // uma ação por vez
 }
 
-// New monta o painel já protegido pelas regras de acesso.
-func New(cfg Config) http.Handler {
+// Panel é o painel já protegido pelas regras de acesso.
+type Panel struct {
+	http.Handler
+	s *server
+}
+
+// New monta o painel.
+func New(cfg Config) *Panel {
 	d := docker.New(cfg.Socket)
 	s := &server{cfg: cfg, dk: d, col: monitor.New(d), dep: deploy.New(cfg.Deploy, d), act: make(chan struct{}, 1)}
-	return s.guard(s.routes())
+	return &Panel{s.guard(s.routes()), s}
+}
+
+// Watch publica sozinho as versões novas dos projetos com deploy automático.
+// O GitHub não alcança o painel, então é o painel que pergunta.
+func (p *Panel) Watch(ctx context.Context, every time.Duration) {
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		for _, project := range p.s.dep.AutoProjects() {
+			p.s.auto(ctx, project)
+		}
+	}
+}
+
+func (s *server) auto(ctx context.Context, project string) {
+	select {
+	case s.act <- struct{}{}:
+		defer func() { <-s.act }()
+	default:
+		return // alguém está mexendo; fica para a próxima
+	}
+	check, cancel := context.WithTimeout(ctx, 20*time.Second)
+	plan, err := s.dep.PrepareAuto(check, project)
+	cancel()
+	if err != nil || plan == nil {
+		return
+	}
+	log.Printf("ação=publicar projeto=%q usuário=automático", project)
+	s.dep.Begin(plan)
+	// Desligar o painel no meio não pode deixar o projeto pela metade.
+	s.dep.Publish(context.WithoutCancel(ctx), plan)
+	s.col.Expire()
 }
 
 func (s *server) routes() http.Handler {
@@ -55,6 +98,13 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("POST /api/projects/{project}/publish", s.publish)
 	mux.HandleFunc("POST /api/projects/{project}/env", s.env)
 	mux.HandleFunc("POST /api/projects/{project}/remove", s.remove)
+	mux.HandleFunc("POST /api/projects/{project}/sync", s.sync)
+	mux.HandleFunc("POST /api/projects/{project}/auto", s.setAuto)
+	mux.HandleFunc("GET /api/github", s.repos)
+	mux.HandleFunc("POST /api/github/token", s.token)
+	mux.HandleFunc("GET /api/github/source", s.source)
+	mux.HandleFunc("POST /api/github/setup", s.setup)
+	mux.HandleFunc("POST /api/import", s.imports)
 	mux.HandleFunc("POST /api/projects/{project}/{action}", s.action)
 	return mux
 }
@@ -186,7 +236,7 @@ func (s *server) task(w http.ResponseWriter, r *http.Request, what string, in an
 		return
 	}
 	ctx := context.WithoutCancel(r.Context())
-	check, cancel := context.WithTimeout(ctx, 15*time.Second)
+	check, cancel := context.WithTimeout(ctx, 40*time.Second)
 	defer cancel()
 	t, err := prepare(check)
 	if err != nil {
@@ -229,7 +279,23 @@ func (s *server) tags(w http.ResponseWriter, r *http.Request) {
 // create cadastra um projeto. As variáveis podem ter segredos e nunca vão para o log.
 func (s *server) create(w http.ResponseWriter, r *http.Request) {
 	var in deploy.NewProject
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&in); err != nil {
+	s.creation(w, r, &in, func(ctx context.Context) (*deploy.Creation, error) {
+		log.Printf("ação=cadastrar projeto=%q imagem=%q versão=%q acesso=%q usuário=%q", in.Name, in.Image, in.Tag, in.Access, r.Header.Get("Tailscale-User-Login"))
+		return s.dep.PrepareCreate(ctx, in)
+	})
+}
+
+// imports cadastra um projeto a partir de um repositório.
+func (s *server) imports(w http.ResponseWriter, r *http.Request) {
+	var in deploy.Import
+	s.creation(w, r, &in, func(ctx context.Context) (*deploy.Creation, error) {
+		log.Printf("ação=importar projeto=%q repositório=%q versão=%q acesso=%q usuário=%q", in.Name, in.Repo, in.Tag, in.Access, r.Header.Get("Tailscale-User-Login"))
+		return s.dep.PrepareImport(ctx, in)
+	})
+}
+
+func (s *server) creation(w http.ResponseWriter, r *http.Request, in any, prepare func(context.Context) (*deploy.Creation, error)) {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 128<<10)).Decode(in); err != nil {
 		fail(w, http.StatusBadRequest, "pedido inválido")
 		return
 	}
@@ -240,21 +306,107 @@ func (s *server) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := context.WithoutCancel(r.Context())
-	check, cancel := context.WithTimeout(ctx, 15*time.Second)
+	check, cancel := context.WithTimeout(ctx, 40*time.Second)
 	defer cancel()
-	c, err := s.dep.PrepareCreate(check, in)
+	c, err := prepare(check)
 	if err != nil {
 		<-s.act
 		fail(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
-	log.Printf("ação=cadastrar projeto=%q imagem=%q versão=%q acesso=%q usuário=%q", in.Name, in.Image, in.Tag, in.Access, r.Header.Get("Tailscale-User-Login"))
 	started := s.dep.BeginCreate(c)
 	go func() {
 		defer func() { s.col.Expire(); <-s.act }()
 		s.dep.Create(ctx, c)
 	}()
 	reply(w, http.StatusAccepted, started)
+}
+
+func (s *server) sync(w http.ResponseWriter, r *http.Request) {
+	s.task(w, r, "atualizar", &struct{}{}, func(ctx context.Context) (*deploy.Task, error) {
+		return s.dep.PrepareSync(ctx, r.PathValue("project"))
+	})
+}
+
+func (s *server) setAuto(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		On   bool
+		Repo string
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2<<10)).Decode(&in); err != nil {
+		fail(w, http.StatusBadRequest, "pedido inválido")
+		return
+	}
+	select {
+	case s.act <- struct{}{}:
+		defer func() { <-s.act }()
+	default:
+		fail(w, http.StatusConflict, "outra ação está em andamento")
+		return
+	}
+	log.Printf("ação=automático ligado=%v projeto=%q usuário=%q", in.On, r.PathValue("project"), r.Header.Get("Tailscale-User-Login"))
+	if err := s.dep.SetAuto(r.Context(), r.PathValue("project"), in.On, in.Repo); err != nil {
+		fail(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	reply(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *server) repos(w http.ResponseWriter, r *http.Request) {
+	gh := s.dep.GitHub()
+	list, err := gh.Repos(r.Context())
+	out := map[string]any{"access": gh.Access(), "repos": list}
+	if err != nil {
+		out["error"] = err.Error()
+	}
+	reply(w, http.StatusOK, out)
+}
+
+// token guarda um token de leitura. Ele nunca volta para a tela nem vai para o log.
+func (s *server) token(w http.ResponseWriter, r *http.Request) {
+	var in struct{ Token string }
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2<<10)).Decode(&in); err != nil {
+		fail(w, http.StatusBadRequest, "pedido inválido")
+		return
+	}
+	a, err := s.dep.GitHub().Save(r.Context(), in.Token)
+	if err != nil {
+		fail(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	log.Printf("ação=token do GitHub usuário=%q", r.Header.Get("Tailscale-User-Login"))
+	reply(w, http.StatusOK, a)
+}
+
+func (s *server) source(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 40*time.Second)
+	defer cancel()
+	src, err := s.dep.ReadSource(ctx, r.FormValue("repo"), r.FormValue("file"))
+	if err != nil {
+		fail(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	reply(w, http.StatusOK, src)
+}
+
+func (s *server) setup(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Repo, File string
+		Services   []string
+		Releases   bool
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&in); err != nil {
+		fail(w, http.StatusBadRequest, "pedido inválido")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 40*time.Second)
+	defer cancel()
+	out, err := s.dep.Setup(ctx, in.Repo, in.File, in.Services, in.Releases)
+	if err != nil {
+		fail(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	reply(w, http.StatusOK, out)
 }
 
 func reply(w http.ResponseWriter, code int, v any) {

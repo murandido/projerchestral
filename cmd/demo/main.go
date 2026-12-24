@@ -36,9 +36,11 @@ func main() {
 	}
 	reg := httptest.NewServer(fakedocker.Registry())
 
+	hub := httptest.NewServer(fakedocker.Example())
+
 	const host, user = "demo.ts.net", "demo@exemplo.com"
 	app := server.New(server.Config{Host: host, Users: map[string]bool{user: true}, Socket: sock,
-		Deploy: deploy.Config{Dir: apps, Socket: sock, ConfigDir: dir, RegistryURL: reg.URL, Run: fakedocker.Run, Settle: time.Second,
+		Deploy: deploy.Config{Dir: apps, Socket: sock, ConfigDir: dir, RegistryURL: reg.URL, GitHubURL: hub.URL, Run: fakedocker.Run, Settle: time.Second,
 			Host: host, TailscaleIP: "100.64.0.1", Sites: dir, Caddy: "caddy-1", ProxyNetwork: "web",
 			Lookup: func(context.Context, string) error { return nil },
 			// A porta 1 nunca responde, para mostrar o cadastro sendo desfeito.
@@ -48,6 +50,7 @@ func main() {
 				}
 				return nil
 			}}})
+	go app.Watch(context.Background(), 5*time.Second)
 	log.Print("demo em http://localhost:8090")
 	log.Fatal(http.ListenAndServe("127.0.0.1:8090", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r.Host = host

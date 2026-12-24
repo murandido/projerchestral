@@ -8,6 +8,7 @@ import (
 	"log"
 	"net"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -52,7 +53,8 @@ type NewProject struct {
 }
 
 type meta struct {
-	URL string `json:"url"`
+	URL    string  `json:"url"`
+	Import *Import `json:"import,omitempty"` // só em projetos trazidos do GitHub
 }
 
 // Options diz à tela o que esta instalação permite.
@@ -81,85 +83,112 @@ type Creation struct {
 	in     NewProject
 	dir    string
 	files  map[string]string
-	site   string // conteúdo do arquivo do Caddy
+	images []string // o que baixar antes de subir
+	site   string   // conteúdo do arquivo do Caddy
 	url    string
 	target string // container do programa
 	reused bool   // o volume de dados já existia
 }
 
-// PrepareCreate confere o formulário e monta os arquivos, sem gravar nada.
-func (d *Deployer) PrepareCreate(ctx context.Context, in NewProject) (*Creation, error) {
+// validate confere o que vale para todo projeto novo.
+func (d *Deployer) validate(in *NewProject) error {
 	opt := d.Options()
 	in.Domain = strings.ToLower(strings.TrimSpace(in.Domain))
 	exposed := in.Access == Public || in.Access == Private
 	switch {
 	case !opt.Create:
-		return nil, errors.New("a pasta de projetos não existe nesta máquina")
+		return errors.New("a pasta de projetos não existe nesta máquina")
 	case !nameRE.MatchString(in.Name) || len(in.Name) > 40:
-		return nil, errors.New("o nome aceita letras minúsculas, números, - e _, até 40 caracteres")
+		return errors.New("o nome aceita letras minúsculas, números, - e _, até 40 caracteres")
+	case !exposed && in.Access != Hidden:
+		return errors.New("escolha quem acessa o projeto")
+	case exposed && (in.Port < 1 || in.Port > 65535):
+		return errors.New("informe a porta que o programa usa dentro do container")
+	case in.Memory < 32 || in.Memory > 8192:
+		return errors.New("o limite de memória vai de 32 a 8192 MB")
+	case in.Data != "" && !dataRE.MatchString(in.Data):
+		return errors.New("a pasta de dados precisa ser um caminho completo, como /data")
+	case in.Access == Public && !opt.Public:
+		return errors.New("projetos públicos ainda não foram ligados nesta máquina")
+	case in.Access == Private && !opt.Private:
+		return errors.New("falta o endereço do Tailscale na configuração do painel")
+	case in.Access == Public && !domainRE.MatchString(in.Domain):
+		return errors.New("informe o domínio completo, como app.seudominio.com")
+	}
+	return nil
+}
+
+// PrepareCreate confere o formulário e monta os arquivos, sem gravar nada.
+func (d *Deployer) PrepareCreate(ctx context.Context, in NewProject) (*Creation, error) {
+	if err := d.validate(&in); err != nil {
+		return nil, err
+	}
+	switch {
 	case !imageNameRE.MatchString(in.Image):
 		return nil, errors.New("use o nome completo da imagem, como ghcr.io/voce/app")
 	case !tagRE.MatchString(in.Tag):
 		return nil, errors.New("escolha a versão da imagem")
-	case !exposed && in.Access != Hidden:
-		return nil, errors.New("escolha quem acessa o projeto")
-	case exposed && (in.Port < 1 || in.Port > 65535):
-		return nil, errors.New("informe a porta que o programa usa dentro do container")
-	case in.Memory < 32 || in.Memory > 8192:
-		return nil, errors.New("o limite de memória vai de 32 a 8192 MB")
-	case in.Data != "" && !dataRE.MatchString(in.Data):
-		return nil, errors.New("a pasta de dados precisa ser um caminho completo, como /data")
-	case in.Access == Public && !opt.Public:
-		return nil, errors.New("projetos públicos ainda não foram ligados nesta máquina")
-	case in.Access == Private && !opt.Private:
-		return nil, errors.New("falta o endereço do Tailscale na configuração do painel")
-	case in.Access == Public && !domainRE.MatchString(in.Domain):
-		return nil, errors.New("informe o domínio completo, como app.seudominio.com")
 	}
 	env, err := cleanEnv(in.Env)
 	if err != nil {
 		return nil, err
 	}
-	c := &Creation{in: in, dir: filepath.Join(d.cfg.Dir, in.Name), target: in.Name + "-app-1"}
+	var volumes []string
+	if in.Data != "" {
+		volumes = []string{"dados"}
+	}
+	c := &Creation{in: in, target: in.Name + "-app-1", images: []string{in.Image + ":" + in.Tag}}
+	port, err := d.reserve(ctx, c, volumes)
+	if err != nil {
+		return nil, err
+	}
+	m, _ := json.Marshal(meta{URL: c.url})
+	c.files = map[string]string{"compose.yaml": d.composeFile(in, port), metaFile: string(m) + "\n", envFile: env}
+	return c, nil
+}
+
+// reserve confere se o nome está livre e escolhe o endereço.
+func (d *Deployer) reserve(ctx context.Context, c *Creation, volumes []string) (port int, err error) {
+	in := c.in
+	c.dir = filepath.Join(d.cfg.Dir, in.Name)
 	if _, err := os.Lstat(c.dir); !errors.Is(err, os.ErrNotExist) {
-		return nil, errors.New("já existe uma pasta com esse nome")
+		return 0, errors.New("já existe uma pasta com esse nome")
 	}
 	list, err := d.dk.List(ctx)
 	if err != nil {
-		return nil, errors.New("o Docker não respondeu")
+		return 0, errors.New("o Docker não respondeu")
 	}
 	for _, ct := range list {
 		if ct.Labels["com.docker.compose.project"] == in.Name || ct.Name() == c.target {
-			return nil, errors.New("já existe um projeto com esse nome")
+			return 0, errors.New("já existe um projeto com esse nome")
 		}
 	}
-	if in.Data != "" {
-		if c.reused, err = d.dk.HasVolume(ctx, in.Name+"_dados"); err != nil {
-			return nil, errors.New("o Docker não respondeu")
+	for _, v := range volumes {
+		has, err := d.dk.HasVolume(ctx, in.Name+"_"+v)
+		if err != nil {
+			return 0, errors.New("o Docker não respondeu")
 		}
+		c.reused = c.reused || has
 	}
-	port := 0
 	switch in.Access {
 	case Public:
 		if _, err := os.Lstat(d.sitePath(in.Name)); !errors.Is(err, os.ErrNotExist) {
-			return nil, errors.New("já existe um site com esse nome")
+			return 0, errors.New("já existe um site com esse nome")
 		}
 		look, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
 		if err := d.cfg.Lookup(look, in.Domain); err != nil {
-			return nil, fmt.Errorf("%s ainda não aponta para lugar nenhum; crie o registro no seu provedor de domínio e tente de novo", in.Domain)
+			return 0, fmt.Errorf("%s ainda não aponta para lugar nenhum; crie o registro no seu provedor de domínio e tente de novo", in.Domain)
 		}
 		c.url = "https://" + in.Domain
 		c.site = fmt.Sprintf(siteHeader(in.Name)+"%s {\n\tencode zstd gzip\n\treverse_proxy %s:%d\n}\n", in.Domain, c.target, in.Port)
 	case Private:
 		if port, err = d.freePort(); err != nil {
-			return nil, err
+			return 0, err
 		}
 		c.url = fmt.Sprintf("http://%s:%d", d.cfg.Host, port)
 	}
-	m, _ := json.Marshal(meta{c.url})
-	c.files = map[string]string{"compose.yaml": d.composeFile(in, port), metaFile: string(m) + "\n", envFile: env}
-	return c, nil
+	return port, nil
 }
 
 func siteHeader(name string) string { return "# Criado pelo painel para o projeto " + name + ".\n" }
@@ -296,8 +325,11 @@ func (d *Deployer) create(ctx context.Context, c *Creation) (msg, out string, er
 	if out, err = run(time.Minute, "compose", "config", "--quiet"); err != nil {
 		return "O Compose não aceitou o projeto.", out, err
 	}
-	if out, err = run(15*time.Minute, "pull", c.in.Image+":"+c.in.Tag); err != nil {
-		return "Não consegui baixar a imagem.", out, err
+	for _, image := range c.images {
+		d.set(func(j *Job) { j.Message = "Baixando " + path.Base(image) })
+		if out, err = run(15*time.Minute, "pull", image); err != nil {
+			return "Não consegui baixar " + image + ".", out, err
+		}
 	}
 	d.set(func(j *Job) { j.Message = "Subindo " + c.in.Name })
 	started = true
@@ -361,10 +393,9 @@ func lookup(ctx context.Context, domain string) error {
 	return err
 }
 
-func readURL(dir string) string {
-	var m meta
+func readMeta(dir string) (m meta) {
 	if b, err := os.ReadFile(filepath.Join(dir, metaFile)); err == nil {
 		json.Unmarshal(b, &m)
 	}
-	return m.URL
+	return m
 }

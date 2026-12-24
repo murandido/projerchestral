@@ -34,6 +34,8 @@
     <p class="facts" id="d-info"></p>
     <p class="facts" id="d-url" hidden><a target="_blank" rel="noopener noreferrer"></a></p>
     <p class="facts" id="d-version" hidden></p>
+    <p class="note" id="d-drift" hidden>O arquivo do projeto mudou no GitHub. O deploy automático só troca as imagens, então aplique essa mudança por aqui. <button id="d-sync">Atualizar do GitHub</button></p>
+    <label class="check" id="d-auto" hidden><input type="checkbox"><span>Deploy automático<small id="d-auto-text"></small></span></label>
     <div class="acts" id="d-acts"></div>
     <div class="job" id="d-job" role="status" hidden><p id="job-text"></p><pre id="job-out" tabindex="0" aria-label="Saída da publicação"></pre></div>
     <div class="tabs" id="d-tabs" role="group" aria-label="Container"></div>
@@ -50,9 +52,69 @@
   <p id="ask-text"></p>
   <div class="acts"><button id="ask-yes" class="main-btn"></button><button id="ask-no">Cancelar</button></div>
 </dialog>
+<dialog id="imp" aria-labelledby="imp-title">
+  <form id="imp-form" autocomplete="off">
+    <h2 id="imp-title">Trazer do GitHub</h2>
+    <p>O repositório precisa ter um compose.yaml ou um Dockerfile.</p>
+    <label class="field" for="imp-repo">Repositório</label>
+    <div class="join"><input id="imp-repo" name="repo" required list="imp-repos" placeholder="voce/app" spellcheck="false" autocapitalize="off"><button type="button" id="imp-read">Ler</button></div>
+    <datalist id="imp-repos"></datalist>
+    <p class="hint" id="imp-hint" role="status"></p>
+    <div id="imp-body" hidden>
+      <div class="pair">
+        <label class="field">Arquivo<select name="file"></select></label>
+        <label class="field" id="imp-profile">Perfil do compose<select name="profile"></select></label>
+      </div>
+      <div id="imp-rest">
+        <fieldset><legend>Containers</legend><div class="options" id="imp-services"></div></fieldset>
+        <div class="box" id="imp-setup">
+          <p id="imp-status" role="status"></p>
+          <div id="imp-flow" hidden>
+            <fieldset><legend>Quando montar uma versão nova</legend><div class="options">
+              <label><input type="radio" name="releases" value="" checked><span id="imp-branch"></span></label>
+              <label><input type="radio" name="releases" value="1"><span>Quando eu criar uma tag, como v1.2.0</span></label>
+            </div></fieldset>
+            <div class="acts"><a class="btn main-btn" id="imp-open" target="_blank" rel="noopener noreferrer">Abrir no GitHub</a><button type="button" id="imp-copy">Copiar arquivo</button></div>
+          </div>
+          <div class="acts plain" id="imp-unlock-box"><button type="button" id="imp-unlock" hidden>Liberar imagens privadas</button></div>
+          <label class="field" id="imp-tag">Versão<select name="tag"></select></label>
+          <label class="check" id="imp-auto"><input type="checkbox" name="auto" checked><span>Deploy automático<small>Cada versão nova sobe sozinha. Se ela não ficar no ar, a anterior volta.</small></span></label>
+        </div>
+        <label class="field">Nome<input name="name" required maxlength="40" pattern="[a-z0-9][a-z0-9_\-]*" title="Letras minúsculas, números, - e _" spellcheck="false" autocapitalize="off"></label>
+        <fieldset><legend>Quem acessa</legend><div class="options">
+          <label><input type="radio" name="access" value="private"><span>Só eu, pelo Tailscale</span></label>
+          <label><input type="radio" name="access" value="public"><span>Qualquer pessoa, por um domínio</span></label>
+          <label><input type="radio" name="access" value="none"><span>Ninguém, não tem página</span></label>
+        </div></fieldset>
+        <label class="field" id="imp-domain">Domínio, já apontado para a VPS<input name="domain" placeholder="app.seudominio.com" spellcheck="false" autocapitalize="off"></label>
+        <div class="pair" id="imp-door">
+          <label class="field">Container que responde<select name="service"></select></label>
+          <label class="field">Porta dele<input name="port" type="number" min="1" max="65535" placeholder="3000"></label>
+        </div>
+        <label class="field">Memória de cada container sem limite próprio<select name="memory"><option value="128">128 MB</option><option value="256">256 MB</option><option value="512" selected>512 MB</option><option value="1024">1 GB</option><option value="2048">2 GB</option></select></label>
+        <label class="field" id="imp-data">Pasta de dados, se o programa guarda algo<input name="data" placeholder="/data" spellcheck="false" autocapitalize="off"></label>
+        <label class="field">Variáveis. Pode colar o .env inteiro, só entram as que o projeto usa<textarea name="env" rows="8" placeholder="CHAVE=valor" spellcheck="false" autocapitalize="off"></textarea></label>
+      </div>
+    </div>
+    <p class="hint bad" id="imp-err" role="alert"></p>
+    <div class="acts"><button class="main-btn" id="imp-yes" disabled>Trazer e subir</button><button type="button" id="imp-no">Cancelar</button></div>
+    <div class="acts plain"><button type="button" id="imp-access">Acesso ao GitHub</button><button type="button" id="imp-image">Usar uma imagem pronta</button></div>
+  </form>
+</dialog>
+<dialog id="gh" aria-labelledby="gh-title">
+  <form id="gh-form" autocomplete="off">
+    <h2 id="gh-title">Acesso ao GitHub</h2>
+    <p>O painel só lê. O GitHub separa as duas permissões em dois tokens, e você só cria o que precisar.</p>
+    <div class="box"><p><b>Repositórios privados</b> <span id="gh-repos"></span></p><a href="https://github.com/settings/personal-access-tokens/new?name=projerchestral&amp;description=Leitura+para+o+painel&amp;contents=read" target="_blank" rel="noopener noreferrer">Criar token de repositórios</a><p class="small">Escolha os repositórios e confira se Contents está em Read-only.</p></div>
+    <div class="box"><p><b>Imagens privadas</b> <span id="gh-images"></span></p><a href="https://github.com/settings/tokens/new?description=projerchestral&amp;scopes=read:packages" target="_blank" rel="noopener noreferrer">Criar token de imagens</a><p class="small">Deixe marcado só read:packages. Com mais permissões, o painel recusa.</p></div>
+    <label class="field">Cole um token. O painel reconhece qual é<input name="token" type="password" required placeholder="github_pat_ ou ghp_" spellcheck="false" autocapitalize="off" autocomplete="off"></label>
+    <p class="hint" id="gh-msg" role="status"></p>
+    <div class="acts"><button class="main-btn" id="gh-yes">Guardar</button><button type="button" id="gh-no">Fechar</button></div>
+  </form>
+</dialog>
 <dialog id="new" aria-labelledby="new-title">
   <form id="new-form" autocomplete="off">
-    <h2 id="new-title">Novo projeto</h2>
+    <h2 id="new-title">Usar uma imagem pronta</h2>
     <p>A imagem precisa estar pronta no GitHub Container Registry.</p>
     <label class="field">Imagem<input name="image" required placeholder="ghcr.io/voce/app" spellcheck="false" autocapitalize="off"></label>
     <div class="pair">

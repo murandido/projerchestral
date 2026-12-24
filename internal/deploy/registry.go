@@ -19,6 +19,11 @@ import (
 
 var semverRE = regexp.MustCompile(`^v?(\d{1,9})\.(\d{1,9})\.(\d{1,9})$`)
 
+// Versão que o workflow do painel escreve: número da execução e commit.
+var buildRE = regexp.MustCompile(`^build-(\d{1,9})-[0-9a-f]{7}$`)
+
+var errNoImage = errors.New("a imagem ainda não existe no GitHub")
+
 // registry lê a lista de versões publicadas no GitHub.
 type registry struct {
 	http      *http.Client
@@ -40,8 +45,10 @@ func (r *registry) getJSON(ctx context.Context, u string, auth string, v any) (h
 	}
 	defer res.Body.Close()
 	switch {
-	case res.StatusCode == 401 || res.StatusCode == 403 || res.StatusCode == 404:
-		return nil, errors.New("sem acesso à imagem no GitHub; se ela for privada, falta o docker login do painel")
+	case res.StatusCode == 404:
+		return nil, errNoImage
+	case res.StatusCode == 401 || res.StatusCode == 403:
+		return nil, errors.New("sem acesso à imagem no GitHub; ela ainda não existe ou é privada e falta liberar a leitura")
 	case res.StatusCode != 200:
 		return nil, fmt.Errorf("o GitHub respondeu %d", res.StatusCode)
 	}
@@ -110,28 +117,43 @@ func (r *registry) tags(ctx context.Context, repos []string) ([]string, error) {
 	return arrange(common), nil
 }
 
+// arrange põe na frente as versões numeradas. As outras só aparecem se não houver nenhuma delas.
 func arrange(tags []string) []string {
-	var sem, other []string
+	var sem, build, other []string
 	for _, t := range tags {
 		switch {
 		case semverRE.MatchString(t):
 			sem = append(sem, t)
+		case buildRE.MatchString(t):
+			build = append(build, t)
 		case t != "latest" && !strings.HasPrefix(t, "sha256-") && !strings.Contains(t, "cache") && tagRE.MatchString(t):
 			other = append(other, t)
 		}
 	}
-	if len(sem) > 0 {
-		slices.SortStableFunc(sem, func(a, b string) int { return compare(b, a) })
-		other = sem
-	} else {
+	if len(sem)+len(build) == 0 {
 		slices.Reverse(other)
+		return other[:min(20, len(other))]
 	}
-	return other[:min(20, len(other))]
+	desc := func(a, b string) int { return compare(b, a) }
+	slices.SortStableFunc(sem, desc)
+	slices.SortStableFunc(build, desc)
+	return append(sem[:min(15, len(sem))], build[:min(15, len(build))]...)
 }
 
+// kind separa as versões que podem ser comparadas entre si.
+func kind(t string) *regexp.Regexp {
+	for _, re := range []*regexp.Regexp{semverRE, buildRE} {
+		if re.MatchString(t) {
+			return re
+		}
+	}
+	return nil
+}
+
+// compare só vale para duas versões do mesmo tipo.
 func compare(a, b string) int {
-	x, y := semverRE.FindStringSubmatch(a), semverRE.FindStringSubmatch(b)
-	for i := 1; i < 4; i++ {
+	x, y := kind(a).FindStringSubmatch(a), kind(b).FindStringSubmatch(b)
+	for i := 1; i < len(x); i++ {
 		n, _ := strconv.Atoi(x[i])
 		m, _ := strconv.Atoi(y[i])
 		if n != m {
@@ -141,13 +163,22 @@ func compare(a, b string) int {
 	return 0
 }
 
-// newer diz se a primeira da lista é mais nova que a atual.
+// newer devolve a versão mais nova que a atual, do mesmo tipo que ela.
 func newer(tags []string, current string) string {
-	if len(tags) == 0 || tags[0] == current {
-		return ""
+	k := kind(current)
+	if k == nil {
+		if len(tags) == 0 || tags[0] == current {
+			return ""
+		}
+		return tags[0]
 	}
-	if semverRE.MatchString(tags[0]) && semverRE.MatchString(current) && compare(tags[0], current) <= 0 {
-		return ""
+	for _, t := range tags {
+		if kind(t) == k {
+			if compare(t, current) > 0 {
+				return t
+			}
+			return ""
+		}
 	}
-	return tags[0]
+	return ""
 }

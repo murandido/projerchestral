@@ -32,7 +32,8 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	srv := &http.Server{Addr: cfg.Addr, Handler: server.New(cfg),
+	panel := server.New(cfg)
+	srv := &http.Server{Addr: cfg.Addr, Handler: panel,
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second,
 		WriteTimeout: 150 * time.Second, IdleTimeout: 90 * time.Second, MaxHeaderBytes: 16 << 10}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -43,6 +44,7 @@ func main() {
 		defer cancel()
 		srv.Shutdown(c)
 	}()
+	go panel.Watch(ctx, time.Minute)
 	log.Printf("projerchestral %s: painel em http://%s para https://%s", version, cfg.Addr, cfg.Host)
 	if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 		log.Fatal(err)

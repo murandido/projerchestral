@@ -13,6 +13,8 @@ Painel leve para ver e controlar os projetos Docker Compose de uma VPS. Fica ace
 - Mostra CPU, memória e disco da máquina.
 - Agrupa os containers por projeto, com estado, CPU, RAM e imagem de cada um.
 - Inicia, para e reinicia um projeto inteiro.
+- Traz projetos de um repositório do GitHub, com um ou vários containers.
+- Publica sozinho cada versão nova, se você quiser.
 - Publica uma versão nova, volta sozinho se ela não subir e apaga as imagens antigas.
 - Mostra as últimas 300 linhas de log de cada container, ao vivo e com filtro.
 - Avisa no topo quando algum projeto precisa de atenção.
@@ -53,7 +55,8 @@ Quem controla o Docker controla a máquina. Por isso o painel só escuta em `127
 | Documento | Conteúdo |
 |---|---|
 | [Instalação](docs/instalacao.md) | Instalar, atualizar, voltar versão, remover e resolver problemas |
-| [Cadastrar projetos](docs/cadastrar.md) | Criar, configurar e remover projetos pelo painel, públicos ou privados |
+| [Trazer do GitHub](docs/github.md) | Ler um repositório, montar as imagens e ligar o deploy automático |
+| [Cadastrar projetos](docs/cadastrar.md) | Usar uma imagem pronta, configurar e remover projetos pelo painel, públicos ou privados |
 | [Publicar versões](docs/publicar.md) | Preparar um projeto, publicar, voltar versão e usar imagens privadas |
 | [Segurança](docs/seguranca.md) | Como o acesso sem login é protegido, e o que não é coberto |
 | [Arquitetura](docs/arquitetura.md) | Pastas, API e decisões do projeto |
@@ -61,7 +64,7 @@ Quem controla o Docker controla a máquina. Por isso o painel só escuta em `127
 
 ## Próximos passos
 
-- [ ] Cadastrar projetos com mais de um container
+- [ ] Cópia de segurança dos dados dos projetos
 
 ## Créditos
 

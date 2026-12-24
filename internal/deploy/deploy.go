@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/murandido/projerchestral/internal/docker"
+	"github.com/murandido/projerchestral/internal/github"
 )
 
 const historyFile = ".versoes.json"
@@ -35,6 +36,7 @@ type Config struct {
 
 	// Trocados nos testes e no demo.
 	RegistryURL string
+	GitHubURL   string
 	Run         func(ctx context.Context, dir, project string, args ...string) (string, error)
 	Settle      time.Duration // quanto observar depois de subir
 	Dial        func(ctx context.Context, container string, port int) error
@@ -50,7 +52,19 @@ type Deployer struct {
 	mu    sync.Mutex
 	job   Job
 	cache map[string]cached
+
+	gh      *github.Client
+	src     *Source             // o último repositório lido
+	checks  map[string]check    // última consulta do deploy automático
+	drifted map[string]driftedT // o arquivo do repositório mudou desde o cadastro?
 }
+
+type driftedT struct {
+	yes bool
+	at  time.Time
+}
+
+type containerT = docker.Container
 
 type cached struct {
 	tags []string
@@ -60,7 +74,7 @@ type cached struct {
 // Job é a última publicação, em andamento ou terminada.
 type Job struct {
 	ID      int    `json:"id"`
-	Kind    string `json:"kind"` // publish, create, env ou remove
+	Kind    string `json:"kind"` // publish, create, env, sync ou remove
 	Project string `json:"project"`
 	To      string `json:"to"`
 	State   string `json:"state"` // running, ok ou failed
@@ -95,6 +109,9 @@ type Info struct {
 	Env     []string    `json:"env"`     // nomes das variáveis; null se não dá para editar
 	Data    bool        `json:"data"`
 	Groups  []GroupInfo `json:"groups"`
+	Auto    AutoInfo    `json:"auto"`
+	Source  string      `json:"source,omitempty"` // dono/repo de onde veio
+	Drifted bool        `json:"drifted"`          // o compose mudou lá
 }
 
 // New cria um Deployer.
@@ -105,7 +122,8 @@ func New(cfg Config, dk *docker.Client) *Deployer {
 	if cfg.RegistryURL == "" {
 		cfg.RegistryURL = "https://" + Registry
 	}
-	d := &Deployer{cfg: cfg, dk: dk, cache: map[string]cached{},
+	d := &Deployer{cfg: cfg, dk: dk, cache: map[string]cached{}, checks: map[string]check{}, drifted: map[string]driftedT{},
+		gh:  github.New(cfg.GitHubURL, cfg.ConfigDir),
 		reg: &registry{http: &http.Client{Timeout: 10 * time.Second}, base: cfg.RegistryURL, configDir: cfg.ConfigDir}}
 	if d.cfg.Run == nil {
 		d.cfg.Run = d.compose
@@ -148,12 +166,15 @@ func (d *Deployer) Info(ctx context.Context, project string) Info {
 	if err != nil {
 		return Info{Reason: err.Error(), Groups: []GroupInfo{}}
 	}
-	created := exists(filepath.Join(dir, metaFile))
+	created, m := exists(filepath.Join(dir, metaFile)), readMeta(dir)
 	var env []string
-	if created && usesEnv(body) {
+	if created && (usesEnv(body) || m.Import != nil) {
 		env = envNames(dir)
 	}
-	out := Info{Managed: true, URL: readURL(dir), Created: created, Env: env, Data: strings.Contains(string(body), "\nvolumes:\n"), Groups: []GroupInfo{}}
+	out := Info{Managed: true, URL: m.URL, Auto: d.autoInfo(project, dir), Created: created, Env: env, Data: strings.Contains(string(body), "\nvolumes:\n"), Groups: []GroupInfo{}}
+	if m.Import != nil {
+		out.Source, out.Drifted = m.Import.Repo, d.drift(ctx, m.Import)
+	}
 	hist := readHistory(dir)
 	for _, g := range groups(body) {
 		gi := GroupInfo{Group: g, Previous: previous(hist, g), Tags: []string{}}
@@ -185,11 +206,37 @@ func (d *Deployer) tags(ctx context.Context, repos []string) ([]string, error) {
 	if tags == nil {
 		tags = []string{}
 	}
-	d.mu.Lock()
-	d.cache[key] = cached{tags, time.Now()}
-	d.mu.Unlock()
+	d.remember(repos, tags)
 	return tags, nil
 }
+
+func (d *Deployer) remember(repos, tags []string) {
+	d.mu.Lock()
+	d.cache[strings.Join(repos, " ")] = cached{tags, time.Now()}
+	d.mu.Unlock()
+}
+
+// drift compara o arquivo do cadastro com o que está no GitHub. Vale por 5 minutos.
+func (d *Deployer) drift(ctx context.Context, in *Import) bool {
+	key := in.Repo + " " + in.File + " " + in.SHA
+	d.mu.Lock()
+	c, ok := d.drifted[key]
+	d.mu.Unlock()
+	if ok && time.Since(c.at) < 5*time.Minute {
+		return c.yes
+	}
+	c = driftedT{at: time.Now()}
+	if _, sha, err := d.gh.File(ctx, in.Repo, "HEAD", in.File); err == nil {
+		c.yes = sha != in.SHA
+	}
+	d.mu.Lock()
+	d.drifted[key] = c
+	d.mu.Unlock()
+	return c.yes
+}
+
+// GitHub dá acesso à lista de repositórios e aos tokens.
+func (d *Deployer) GitHub() *github.Client { return d.gh }
 
 // Job devolve uma cópia da última publicação.
 func (d *Deployer) Job() Job { d.mu.Lock(); defer d.mu.Unlock(); return d.job }
@@ -240,6 +287,7 @@ func (d *Deployer) Publish(ctx context.Context, p *Plan) {
 		state = "failed"
 		log.Printf("publicação projeto=%q versão=%q falhou: %v", p.project, p.to, err)
 	}
+	d.noteAuto(ctx, p, err == nil, msg)
 	d.set(func(j *Job) { j.State, j.Message, j.Output = state, msg, lastLines(out, 25) })
 }
 

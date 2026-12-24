@@ -49,7 +49,7 @@ func TestSetEnv(t *testing.T) {
 	}
 	e.crash, e.calls = "notas", nil
 	task, err = e.PrepareEnv(ctx, "notas", "X=2")
-	if j := e.do(t, task, err); j.State != "failed" || !strings.Contains(j.Message, "anteriores voltaram") || read(t, file) != "SENHA=a$b'c d#e\nX=1\n" {
+	if j := e.do(t, task, err); j.State != "failed" || !strings.Contains(j.Message, "voltei as variáveis anteriores") || read(t, file) != "SENHA=a$b'c d#e\nX=1\n" {
 		t.Fatalf("%+v", j)
 	}
 	if _, err := e.PrepareEnv(ctx, "loja", "X=2"); err == nil {
