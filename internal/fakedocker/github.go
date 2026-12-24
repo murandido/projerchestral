@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 )
 
 // GitHub finge a API do GitHub. As chaves são dono/repo e o caminho do arquivo.
@@ -34,6 +35,7 @@ func (g *GitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.URL.Path == "/user" {
 		w.Header().Set("X-OAuth-Scopes", "read:packages")
+		w.Header().Set("GitHub-Authentication-Token-Expiration", time.Now().AddDate(0, 0, 9).UTC().Format("2006-01-02 15:04:05 UTC"))
 		out(map[string]string{"login": "voce"})
 		return
 	}

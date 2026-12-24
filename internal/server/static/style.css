@@ -153,3 +153,4 @@ dialog .box p{margin:0 0 14px;color:var(--marfim)}dialog .box p.small{margin:6px
 /* Uma janela por vez: a de acesso esconde a que a abriu. */
 body:has(#gh[open]) #imp{visibility:hidden}
 #imp-grant:not([hidden]){margin:0 0 16px}
+#tokens{margin:0 0 24px}

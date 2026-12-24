@@ -101,6 +101,9 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("POST /api/projects/{project}/sync", s.sync)
 	mux.HandleFunc("POST /api/projects/{project}/auto", s.setAuto)
 	mux.HandleFunc("GET /api/github", s.repos)
+	mux.HandleFunc("GET /api/github/tokens", func(w http.ResponseWriter, r *http.Request) {
+		reply(w, http.StatusOK, s.dep.GitHub().Tokens(r.Context()))
+	})
 	mux.HandleFunc("POST /api/github/token", s.token)
 	mux.HandleFunc("GET /api/github/source", s.source)
 	mux.HandleFunc("POST /api/github/setup", s.setup)
@@ -355,7 +358,7 @@ func (s *server) setAuto(w http.ResponseWriter, r *http.Request) {
 func (s *server) repos(w http.ResponseWriter, r *http.Request) {
 	gh := s.dep.GitHub()
 	list, err := gh.Repos(r.Context())
-	out := map[string]any{"access": gh.Access(), "repos": list}
+	out := map[string]any{"access": gh.Access(), "tokens": gh.Tokens(r.Context()), "repos": list}
 	if err != nil {
 		out["error"] = err.Error()
 	}

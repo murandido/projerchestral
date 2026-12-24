@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestParseName(t *testing.T) {
@@ -59,5 +60,51 @@ func TestSave(t *testing.T) {
 		if i, err := os.Stat(filepath.Join(dir, f)); err != nil || i.Mode().Perm() != 0o600 {
 			t.Errorf("%s: %v %v", f, i, err)
 		}
+	}
+}
+
+func TestTokens(t *testing.T) {
+	calls, code, until := 0, 200, "2027-03-12 14:00:00 UTC"
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		w.Header().Set("X-OAuth-Scopes", "read:packages")
+		if until != "" {
+			w.Header().Set("GitHub-Authentication-Token-Expiration", until)
+		}
+		w.WriteHeader(code)
+		w.Write([]byte(`{"login":"eu"}`))
+	}))
+	defer s.Close()
+	c, ctx := New(s.URL, t.TempDir()), context.Background()
+	if got := c.Tokens(ctx); got != (Tokens{}) || calls != 0 {
+		t.Errorf("sem token não há o que perguntar: %+v", got)
+	}
+	for _, v := range []string{"github_pat_a", "ghp_a"} {
+		if _, err := c.Save(ctx, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := Token{On: true, Checked: true, Until: time.Date(2027, 3, 12, 14, 0, 0, 0, time.UTC)}
+	calls = 0
+	for range 2 {
+		if got := c.Tokens(ctx); got != (Tokens{want, want}) {
+			t.Errorf("%+v", got)
+		}
+	}
+	if calls != 2 {
+		t.Errorf("deveria guardar a resposta: %d consultas", calls)
+	}
+	again := func() Token { c.seen[0].next = time.Time{}; return c.Tokens(ctx).Repos }
+	if code = 500; again() != want {
+		t.Error("uma falha passageira apagou a data")
+	}
+	if code = 401; !again().Expired {
+		t.Error("não percebeu o token vencido")
+	}
+	if code, until = 200, "2027-03-12 11:00:00 -0300"; again() != want {
+		t.Error("não entendeu a data com fuso")
+	}
+	if until = ""; again() != (Token{On: true, Checked: true}) {
+		t.Error("token sem validade")
 	}
 }

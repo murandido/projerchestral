@@ -28,7 +28,7 @@ Repositórios e imagens públicos não precisam de nada. Para os privados, o lin
 | Fine-grained (`github_pat_`) | Ler repositórios privados e sugerir nomes | Contents: Read-only, só nos repositórios que você escolher |
 | Clássico (`ghp_`) | Baixar imagens privadas | Só `read:packages`. Com qualquer outra, o painel recusa |
 
-As imagens que o GitHub monta costumam nascer privadas, mesmo em repositório público. Quando um token vencer, o projeto mostra o erro, e basta guardar outro.
+As imagens que o GitHub monta costumam nascer privadas, mesmo em repositório público. Se o token tiver validade, ela aparece em **Acesso ao GitHub**, e a tela principal avisa 14 dias antes. O painel pergunta a data ao próprio GitHub, no máximo a cada 6 horas. Para trocar, basta guardar outro.
 
 ## Deploy automático
 

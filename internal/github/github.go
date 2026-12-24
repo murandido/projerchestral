@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -24,11 +25,16 @@ var repoRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1
 // ErrMissing é devolvido para repositório ou arquivo que não existe ou não está liberado.
 var ErrMissing = errors.New("não encontrei no GitHub; se o repositório for privado, libere a leitura em Acesso ao GitHub")
 
+var errToken = errors.New("o token do GitHub não vale mais; crie outro em Acesso ao GitHub")
+
 // Client fala com a API do GitHub.
 type Client struct {
 	http *http.Client
 	base string
 	dir  string // onde ficam o token e o config.json do Docker
+
+	mu   sync.Mutex
+	seen [2]seen // validade dos tokens: repositórios e imagens
 }
 
 // New cria um cliente. Sem token ele só enxerga repositórios públicos.
@@ -36,7 +42,7 @@ func New(base, dir string) *Client {
 	if base == "" {
 		base = "https://api.github.com"
 	}
-	return &Client{&http.Client{Timeout: 10 * time.Second}, base, dir}
+	return &Client{http: &http.Client{Timeout: 10 * time.Second}, base: base, dir: dir}
 }
 
 // Repo é um repositório.
@@ -89,7 +95,7 @@ func (c *Client) get(ctx context.Context, path, token string, v any) (http.Heade
 	switch res.StatusCode {
 	case 200:
 	case 401:
-		return nil, errors.New("o token do GitHub não vale mais; crie outro em Acesso ao GitHub")
+		return nil, errToken
 	case 404, 409: // 409 é repositório vazio
 		return nil, ErrMissing
 	case 403, 429:

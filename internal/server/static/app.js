@@ -483,13 +483,33 @@ async function openImport() {
   if (src && !setup?.tags.length) readSetup();
   readAccess();
 }
+// Avisa com antecedência: com o token vencido, o deploy automático para sem ninguém clicar.
+const daysLeft = t => Math.ceil((new Date(t.until) - Date.now()) / 864e5);
+const expired = t => t.expired || !!t.until && new Date(t.until) <= Date.now();
+const day = t => new Date(t.until).toLocaleDateString('pt-BR');
+const validity = t => !t.on ? 'não liberado' : expired(t) ? 'venceu, cole outro' : !t.checked ? 'já liberado' : t.until ? `já liberado, vence em ${day(t)}` : 'já liberado, não vence';
+function drawTokens(tokens) {
+  const lines = [['repos', 'repositórios', 'o painel não lê repositórios privados'], ['images', 'imagens', 'o painel não baixa imagens privadas, e o deploy automático delas para']].flatMap(([key, name, effect]) => {
+    const t = tokens[key];
+    if (!t.on) return [];
+    if (expired(t)) return `O token de ${name} venceu: ${effect}.`;
+    if (!t.until || daysLeft(t) > 14) return [];
+    return `O token de ${name} vence em ${plural(daysLeft(t), 'dia', 'dias')}, em ${day(t)}. Depois disso, ${effect}.`;
+  });
+  $('tokens').hidden = !lines.length;
+  if ($('tokens-text').textContent !== lines.join(' ')) $('tokens-text').textContent = lines.join(' ');
+}
+(async function tick() {
+  if (!document.hidden) try { drawTokens(await (await call('/api/github/tokens')).json()); } catch { /* tenta na próxima */ }
+  setTimeout(tick, 36e5);
+})();
 async function readAccess() {
   try {
     const a = await (await call('/api/github')).json();
     $('imp-repos').replaceChildren(...a.repos.map(r => el('option', { value: r.full_name })));
-    const say = on => on ? 'já liberado' : 'não liberado';
-    $('gh-repos').textContent = say(a.access.repos);
-    $('gh-images').textContent = say(a.access.images);
+    drawTokens(a.tokens);
+    $('gh-repos').textContent = validity(a.tokens.repos);
+    $('gh-images').textContent = validity(a.tokens.images);
     if (a.error) $('gh-msg').textContent = a.error[0].toUpperCase() + a.error.slice(1) + '.';
   } catch { /* o campo continua valendo sem a lista */ }
 }
@@ -619,7 +639,7 @@ $('imp-copy').onclick = async () => { try { await navigator.clipboard.writeText(
 $('imp-no').onclick = () => $('imp').close();
 $('imp').onclose = () => clearTimeout(setupTimer);
 $('imp-image').onclick = () => { $('imp').close(); openNew(); };
-$('imp-access').onclick = $('imp-unlock').onclick = $('imp-grant').firstChild.onclick = () => { $('gh-form').reset(); $('gh-msg').textContent = ''; readAccess(); $('gh').showModal(); };
+$('tokens-open').onclick = $('imp-access').onclick = $('imp-unlock').onclick = $('imp-grant').firstChild.onclick = () => { $('gh-form').reset(); $('gh-msg').textContent = ''; readAccess(); $('gh').showModal(); };
 $('gh-no').onclick = () => $('gh').close();
 $('gh').onclose = () => { $('gh-form').reset(); if (src) readSetup(); else if (!$('imp-grant').hidden) readRepo(); };
 $('gh-form').onsubmit = async e => {

@@ -36,6 +36,7 @@ Todas as rotas passam pelas verificações de [seguranca.md](seguranca.md).
 | `POST /api/projects/{projeto}/auto` | Liga ou desliga o deploy automático. Recebe `{"on","repo"}` |
 | `POST /api/projects/{projeto}/sync` | Refaz o `compose.yaml` a partir do repositório. Responde antes de terminar |
 | `GET /api/github` | Repositórios liberados e quais tokens existem |
+| `GET /api/github/tokens` | Validade de cada token, sem o valor |
 | `POST /api/github/token` | Guarda um token. Recebe `{"token"}` |
 | `GET /api/github/source?repo=&file=` | Lê um repositório e descreve os containers |
 | `POST /api/github/setup` | Versões prontas e o workflow que falta |
