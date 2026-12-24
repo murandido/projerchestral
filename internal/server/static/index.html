@@ -60,6 +60,7 @@
     <div class="join"><input id="imp-repo" name="repo" required list="imp-repos" placeholder="voce/app" spellcheck="false" autocapitalize="off"><button type="button" id="imp-read">Ler</button></div>
     <datalist id="imp-repos"></datalist>
     <p class="hint" id="imp-hint" role="status"></p>
+    <div class="acts plain" id="imp-grant" hidden><button type="button">Abrir Acesso ao GitHub</button></div>
     <div id="imp-body" hidden>
       <div class="pair">
         <label class="field">Arquivo<select name="file"></select></label>
@@ -76,6 +77,7 @@
             </div></fieldset>
             <div class="acts"><a class="btn main-btn" id="imp-open" target="_blank" rel="noopener noreferrer">Abrir no GitHub</a><button type="button" id="imp-copy">Copiar arquivo</button></div>
           </div>
+          <p id="imp-runs" hidden><a target="_blank" rel="noopener noreferrer">Ver a montagem no GitHub</a></p>
           <div class="acts plain" id="imp-unlock-box"><button type="button" id="imp-unlock" hidden>Liberar imagens privadas</button></div>
           <label class="field" id="imp-tag">Versão<select name="tag"></select></label>
           <label class="check" id="imp-auto"><input type="checkbox" name="auto" checked><span>Deploy automático<small>Cada versão nova sobe sozinha. Se ela não ficar no ar, a anterior volta.</small></span></label>
@@ -97,6 +99,7 @@
       </div>
     </div>
     <p class="hint bad" id="imp-err" role="alert"></p>
+    <p class="hint" id="imp-why"></p>
     <div class="acts"><button class="main-btn" id="imp-yes" disabled>Trazer e subir</button><button type="button" id="imp-no">Cancelar</button></div>
     <div class="acts plain"><button type="button" id="imp-access">Acesso ao GitHub</button><button type="button" id="imp-image">Usar uma imagem pronta</button></div>
   </form>
@@ -105,8 +108,8 @@
   <form id="gh-form" autocomplete="off">
     <h2 id="gh-title">Acesso ao GitHub</h2>
     <p>O painel só lê. O GitHub separa as duas permissões em dois tokens, e você só cria o que precisar.</p>
-    <div class="box"><p><b>Repositórios privados</b> <span id="gh-repos"></span></p><a href="https://github.com/settings/personal-access-tokens/new?name=projerchestral&amp;description=Leitura+para+o+painel&amp;contents=read" target="_blank" rel="noopener noreferrer">Criar token de repositórios</a><p class="small">Escolha os repositórios e confira se Contents está em Read-only.</p></div>
-    <div class="box"><p><b>Imagens privadas</b> <span id="gh-images"></span></p><a href="https://github.com/settings/tokens/new?description=projerchestral&amp;scopes=read:packages" target="_blank" rel="noopener noreferrer">Criar token de imagens</a><p class="small">Deixe marcado só read:packages. Com mais permissões, o painel recusa.</p></div>
+    <div class="box"><p><b>Repositórios privados</b> <span id="gh-repos"></span></p><a href="https://github.com/settings/personal-access-tokens/new?name=projerchestral&amp;description=Leitura+para+o+painel&amp;contents=read" target="_blank" rel="noopener noreferrer">Criar token de repositórios</a><p class="small">Para o painel ler o código. Escolha os repositórios e confira se Contents está em Read-only.</p></div>
+    <div class="box"><p><b>Imagens privadas</b> <span id="gh-images"></span></p><a href="https://github.com/settings/tokens/new?description=projerchestral&amp;scopes=read:packages" target="_blank" rel="noopener noreferrer">Criar token de imagens</a><p class="small">Para a VPS baixar as imagens. Deixe marcado só read:packages. Com mais permissões, o painel recusa.</p></div>
     <label class="field">Cole um token. O painel reconhece qual é<input name="token" type="password" required placeholder="github_pat_ ou ghp_" spellcheck="false" autocapitalize="off" autocomplete="off"></label>
     <p class="hint" id="gh-msg" role="status"></p>
     <div class="acts"><button class="main-btn" id="gh-yes">Guardar</button><button type="button" id="gh-no">Fechar</button></div>

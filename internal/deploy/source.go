@@ -24,6 +24,7 @@ const workflowPath = ".github/workflows/projerchestral.yml"
 var (
 	varRE       = regexp.MustCompile(`\$\$|\$([A-Za-z_][A-Za-z0-9_]*)|\$\{([A-Za-z_][A-Za-z0-9_]*)(:?[-+?])?`)
 	exposeRE    = regexp.MustCompile(`(?mi)^\s*EXPOSE\s+(\d+)`)
+	volumeRE    = regexp.MustCompile(`(?mi)^\s*VOLUME\s+(?:\[\s*")?(/[^\s"$,\]]+)`)
 	includeRE   = regexp.MustCompile(`(?m)^["']?include["']?\s*:`)
 	pathRE      = regexp.MustCompile(`^[A-Za-z0-9._@+ /()\[\]-]+$`)
 	composeRE   = regexp.MustCompile(`^(docker-)?compose([._-][A-Za-z0-9._-]+)?\.ya?ml$`)
@@ -55,6 +56,7 @@ type Service struct {
 	Follows  bool     `json:"follows"` // a versão muda junto com o projeto
 	Build    bool     `json:"build"`   // precisa do workflow
 	Port     int      `json:"port"`    // palpite
+	Data     string   `json:"data"`    // palpite, pelo VOLUME do Dockerfile
 	Vars     []Var    `json:"vars"`
 	Blocked  string   `json:"blocked,omitempty"`
 
@@ -83,6 +85,7 @@ type Source struct {
 	envFile   bool // algum serviço recebe todas as variáveis
 	submodule bool
 	workflow  bool
+	looked    time.Time // última vez que o workflow foi procurado
 	at        time.Time
 }
 
@@ -150,6 +153,9 @@ func (d *Deployer) ReadSource(ctx context.Context, repo, file string) (*Source, 
 			"env_file": envFile,
 		}}}
 		s.describe("/", all)
+		if m := volumeRE.FindAllSubmatch(body, -1); len(m) > 0 {
+			s.Services[0].Data = string(m[len(m)-1][1])
+		}
 	}
 	if err != nil {
 		// Ainda dá para escolher outro arquivo.

@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/murandido/projerchestral/internal/fakedocker"
 	"github.com/murandido/projerchestral/internal/github"
@@ -75,7 +76,7 @@ func importer(t *testing.T) *importEnv {
 	}
 	e := &importEnv{env: creator(t), hub: &fakedocker.GitHub{Repos: map[string]map[string]string{
 		"eu/loja": {"back/docker-compose.yml": bigCompose, "back/Dockerfile": "FROM x\nEXPOSE 9000", "back/.env.example": "EXEMPLO=1\n#NAO=1"},
-		"eu/site": {"Dockerfile": "FROM a\nEXPOSE 1\nFROM b\nexpose 8080/tcp\n", ".gitmodules": "", "docs/x.md": ""},
+		"eu/site": {"Dockerfile": "FROM a\nEXPOSE 1\nFROM b\nexpose 8080/tcp\nVOLUME [\"/dados\"]\n", ".gitmodules": "", "docs/x.md": ""},
 		"eu/nada": {"README.md": ""},
 	}}}
 	s := httptest.NewServer(e.hub)
@@ -137,7 +138,7 @@ func TestReadSource(t *testing.T) {
 	if !slices.Equal(s.Profiles, []string{"dev", "prod"}) {
 		t.Error(s.Profiles)
 	}
-	if s, err = e.ReadSource(ctx, "eu/site", ""); err != nil || len(s.Services) != 1 || s.Services[0].Port != 8080 || s.Services[0].Image != "ghcr.io/eu/site" {
+	if s, err = e.ReadSource(ctx, "eu/site", ""); err != nil || len(s.Services) != 1 || s.Services[0].Port != 8080 || s.Services[0].Data != "/dados" || s.Services[0].Image != "ghcr.io/eu/site" {
 		t.Errorf("%+v %v", s, err)
 	}
 	w := s.Workflow([]string{"app"}, false, "arm64")
@@ -154,6 +155,29 @@ func TestReadSource(t *testing.T) {
 	e.hub.Set("eu/site", "compose.yaml", "include: [x.yaml]\n")
 	if s, err = e.ReadSource(ctx, "eu/site", ""); err != nil || !strings.Contains(s.Error, "include") {
 		t.Errorf("%+v %v", s, err)
+	}
+}
+
+// O arquivo criado depois da leitura precisa ser percebido, senão a tela continua pedindo por ele.
+func TestSetupSeesNewWorkflow(t *testing.T) {
+	e, ctx := importer(t), context.Background()
+	look := func() bool {
+		s, err := e.Setup(ctx, "eu/site", "Dockerfile", []string{"app"}, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s.Installed
+	}
+	if look() {
+		t.Error("ainda não existe")
+	}
+	e.hub.Set("eu/site", workflowPath, "x")
+	if look() {
+		t.Error("sem token, a segunda consulta deveria esperar")
+	}
+	e.src.looked = time.Time{}
+	if !look() || !look() {
+		t.Error("não percebeu o arquivo novo")
 	}
 }
 

@@ -13,8 +13,8 @@ A VPS não compila nada e o código não vai para ela.
 1. Informe o repositório, como `voce/app`, e clique em **Ler**.
 2. Confira o arquivo. O painel procura arquivos do Compose e Dockerfiles, e sugere o que mais parece ser o de produção. Se o compose usa perfis, escolha o perfil.
 3. Escolha os containers. Os que não podem rodar aparecem desmarcados, com o motivo.
-4. Se a imagem ainda não existe, clique em **Abrir no GitHub**. O arquivo `.github/workflows/projerchestral.yml` já vai preenchido: confirme em **Commit changes**. O painel espera a imagem ficar pronta.
-5. Escolha quem acessa, qual container responde e em que porta.
+4. Se a imagem ainda não existe, clique em **Abrir no GitHub**. O arquivo `.github/workflows/projerchestral.yml` já vai preenchido: confirme em **Commit changes**. O painel percebe o arquivo e espera a imagem ficar pronta. Sem token, ele pode levar dois minutos para perceber.
+5. Escolha quem acessa, qual container responde e em que porta. Em projeto só com Dockerfile, a pasta de dados vem do `VOLUME`, quando há um.
 6. Preencha as variáveis. Dá para colar um `.env` inteiro: as que o projeto não usa são descartadas, e aspas em volta do valor são retiradas.
 
 Se algo falhar, o painel remove o que criou e deixa o formulário preenchido em **Corrigir**.

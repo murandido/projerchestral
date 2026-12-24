@@ -94,7 +94,7 @@ func (d *Deployer) Setup(ctx context.Context, repo, file string, services []stri
 	if err != nil {
 		return nil, err
 	}
-	out := &Setup{Images: []string{}, Tags: []string{}, Installed: s.workflow}
+	out := &Setup{Images: []string{}, Tags: []string{}, Installed: true}
 	if own := ownImages(list); len(own) > 0 {
 		out.Images = own
 		if tags, err := d.reg.tags(ctx, own); err != nil {
@@ -104,9 +104,36 @@ func (d *Deployer) Setup(ctx context.Context, repo, file string, services []stri
 		}
 	}
 	if out.Workflow = s.Workflow(services, releases, runtime.GOARCH); out.Workflow != "" {
+		out.Installed = d.hasWorkflow(ctx, s, len(out.Tags) == 0)
 		out.URL = "https://github.com/" + s.Repo + "/new/" + url.PathEscape(s.Branch) + "?filename=" + url.QueryEscape(workflowPath) + "&value=" + url.QueryEscape(out.Workflow)
 	}
 	return out, nil
+}
+
+// hasWorkflow procura de novo o arquivo que a pessoa acabou de criar no GitHub.
+// Sem token o limite é de 60 consultas por hora, então espera mais entre elas.
+func (d *Deployer) hasWorkflow(ctx context.Context, s *Source, look bool) bool {
+	wait := time.Duration(0)
+	if !d.gh.Access().Repos {
+		wait = 2 * time.Minute
+	}
+	d.mu.Lock()
+	found := s.workflow
+	look = look && !found && time.Since(s.looked) >= wait
+	if look {
+		s.looked = time.Now()
+	}
+	d.mu.Unlock()
+	if !look {
+		return found
+	}
+	if _, _, err := d.gh.File(ctx, s.Repo, s.Branch, workflowPath); err != nil {
+		return false
+	}
+	d.mu.Lock()
+	s.workflow = true
+	d.mu.Unlock()
+	return true
 }
 
 // PrepareImport confere o formulário e monta os arquivos, sem gravar nada.

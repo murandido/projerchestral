@@ -150,3 +150,6 @@ dialog .box p{margin:0 0 14px;color:var(--marfim)}dialog .box p.small{margin:6px
 #imp-services{max-height:300px}
 #d-auto{margin:10px 0 0;cursor:pointer}#d-auto.bad small{color:#ff8e70}
 .note{margin-top:12px;padding:12px 14px;border:1px solid var(--latao);font-size:15px}.note button{display:block;margin-top:10px}
+/* Uma janela por vez: a de acesso esconde a que a abriu. */
+body:has(#gh[open]) #imp{visibility:hidden}
+#imp-grant:not([hidden]){margin:0 0 16px}

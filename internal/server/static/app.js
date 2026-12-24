@@ -17,6 +17,8 @@ const size = b => b >= 1e9 ? num(b / 1e9, 1) + ' GB' : num(b / 1e6, 0) + ' MB';
 const pct = v => v == null ? '...' : num(v, 1) + '%';
 // Um commit inteiro não cabe em botão. O nome completo continua na lista de versões.
 const short = tag => /^[0-9a-f]{40}$/.test(tag) ? tag.slice(0, 7) : tag;
+// build-2-b1c1c5b é a segunda montagem do GitHub, e não a versão que o programa diz ter.
+const named = tag => { const m = tag.match(/^build-(\d+)-([0-9a-f]{7})$/); return m ? `Montagem ${m[1]}, do commit ${m[2]}` : `Versão ${short(tag)}`; };
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const running = c => c.state === 'running';
 
@@ -145,7 +147,8 @@ const worstOf = p => p.containers.reduce((a, b) => RANK.indexOf(health(b)[0]) > 
 
 function draw() {
   const { host, projects, loose } = state, all = projects.flatMap(p => p.containers);
-  $('verdict').textContent = verdict(projects);
+  const rising = job.kind === 'create' && job.state === 'running' && !projects.some(p => projectHealth(p)[0] === 'bad');
+  $('verdict').textContent = rising ? `Subindo ${job.project}` : verdict(projects);
   $('facts').textContent = projects.length ? `${all.filter(running).length} de ${plural(all.length, 'container', 'containers')} no ar. VPS ligada há ${duration(host.uptime)}.` : 'Suba um projeto com docker compose na VPS e ele aparece aqui.';
 
   const current = projects.find(p => p.name === picked?.project)?.containers.some(c => c.name === picked.name);
@@ -226,7 +229,7 @@ function drawVersion(project) {
   if (v?.url && link.textContent !== v.url) { link.href = v.url; link.textContent = v.url; }
   if (v) {
     const failed = v.groups.find(g => g.error);
-    line.textContent = v.reason ? `Publicação desligada: ${v.reason}.` : `Versão ${v.groups.map(g => short(g.tag)).join(' e ')}` + (failed ? `. Não consegui ver as novas: ${failed.error}.` : v.groups.some(g => g.newer) ? '. Há uma mais nova.' : ', a mais nova.');
+    line.textContent = v.reason ? `Publicação desligada: ${v.reason}.` : v.groups.map(g => named(g.tag)).join(' e ') + (failed ? `. Não consegui ver as novas: ${failed.error}.` : v.groups.some(g => g.newer) ? '. Há uma mais nova.' : ', a mais nova.');
   }
   drawAuto(project, v);
   const mine = job.id && ['publish', 'env', 'sync'].includes(job.kind) && job.project === project && !job.closed;
@@ -460,7 +463,8 @@ function drawNew() {
   $('new-job').hidden = !on;
   if (!on) return;
   $('new-job').className = 'job ' + job.state;
-  if ($('new-text').textContent !== job.message) $('new-text').textContent = job.message;
+  const text = job.message + (job.state === 'running' && job.message.startsWith('Baixando') ? '. Pode levar alguns minutos.' : '');
+  if ($('new-text').textContent !== text) $('new-text').textContent = text;
   if ($('new-out').textContent !== job.output) $('new-out').textContent = job.output;
   $('new-fix').hidden = job.kind !== 'create' || job.state !== 'failed' || !(lastForm === 'imp' ? g.name.value : f.image.value);
   $('new-close').hidden = job.state === 'running';
@@ -493,6 +497,8 @@ function clearImport() {
   imp.reset();
   src = setup = null;
   $('imp-body').hidden = true;
+  $('imp-grant').hidden = true;
+  $('imp-why').textContent = '';
   $('imp-hint').textContent = '';
 }
 async function readRepo(file = '') {
@@ -500,12 +506,16 @@ async function readRepo(file = '') {
   if (!repo) return g.repo.focus();
   $('imp-hint').className = 'hint';
   $('imp-hint').textContent = 'Lendo o repositório';
+  $('imp-grant').hidden = true;
   $('imp-read').disabled = true;
   $('imp-yes').disabled = true;
   try {
     const s = await (await call(`/api/github/source?repo=${encodeURIComponent(repo)}&file=${encodeURIComponent(file)}`)).json();
     if (mine !== asked) return;
     if (src?.repo !== s.repo) { g.env.value = ''; g.name.value = s.repo.split('/')[1].toLowerCase().replace(/[^a-z0-9_-]/g, '-').replace(/^[_-]+/, '').slice(0, 40); }
+    // Troca o palpite anterior, mas não o que a pessoa digitou.
+    const folder = x => x?.services[0]?.data || '';
+    if (g.data.value.trim() === folder(src)) g.data.value = folder(s);
     src = s;
     setup = null;
     g.repo.value = s.repo;
@@ -520,6 +530,7 @@ async function readRepo(file = '') {
     src = null;
     $('imp-hint').className = 'hint bad';
     $('imp-hint').textContent = e.message;
+    $('imp-grant').hidden = !e.message.includes('Acesso ao GitHub');
     drawImport();
   } finally { $('imp-read').disabled = false; }
 }
@@ -571,6 +582,7 @@ async function readSetup() {
 }
 function drawImport() {
   $('imp-body').hidden = !src;
+  $('imp-why').textContent = '';
   if (!src) { $('imp-yes').disabled = true; return; }
   $('imp-rest').hidden = !!src.error;
   $('imp-profile').hidden = !src.profiles.length;
@@ -581,14 +593,19 @@ function drawImport() {
   $('imp-flow').hidden = !flow || setup.installed;
   $('imp-tag').hidden = $('imp-auto').hidden = !ready || !!none;
   $('imp-unlock').hidden = ready || !setup?.error;
+  const building = flow && setup.installed;
+  $('imp-runs').hidden = !building;
+  $('imp-runs').firstChild.href = `https://github.com/${src.repo}/actions`;
   if (setup?.url) $('imp-open').href = setup.url;
   $('imp-status').textContent = !setup ? 'Procurando as imagens' : ready ? `${setup.images.length > 1 ? 'Imagens prontas' : 'Imagem pronta'} no GitHub.`
     : flow && !setup.installed ? 'Falta ensinar o GitHub a montar a imagem. Abra o arquivo pronto, confirme em Commit changes e volte aqui. A tela segue sozinha quando a imagem ficar pronta. Se o build terminar e nada mudar, a imagem é privada: libere a leitura abaixo.'
+    : building ? 'O GitHub já tem o arquivo e está montando a imagem. Leva alguns minutos, e a tela segue sozinha.' + (setup.error ? ' Se a montagem terminar e nada mudar, a imagem é privada: libere a leitura abaixo.' : '')
     : setup.error ? `${setup.error[0].toUpperCase()}${setup.error.slice(1)}. Continuo olhando.` : 'O GitHub ainda não montou nenhuma versão. Continuo olhando.';
   const a = g.access.value;
   $('imp-domain').hidden = !(g.domain.required = a === 'public');
   $('imp-door').hidden = !(g.port.required = a !== 'none');
   $('imp-yes').disabled = !!src.error || !ready || !chosen().length;
+  $('imp-why').textContent = src.error ? '' : !chosen().length ? 'Escolha pelo menos um container.' : !ready ? 'O botão libera quando a imagem ficar pronta no GitHub.' : '';
 }
 g.repo.onchange = () => { if (g.repo.value.trim() !== src?.repo) readRepo(); };
 g.repo.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); readRepo(); } };
@@ -602,9 +619,9 @@ $('imp-copy').onclick = async () => { try { await navigator.clipboard.writeText(
 $('imp-no').onclick = () => $('imp').close();
 $('imp').onclose = () => clearTimeout(setupTimer);
 $('imp-image').onclick = () => { $('imp').close(); openNew(); };
-$('imp-access').onclick = $('imp-unlock').onclick = () => { $('gh-form').reset(); $('gh-msg').textContent = ''; readAccess(); $('gh').showModal(); };
+$('imp-access').onclick = $('imp-unlock').onclick = $('imp-grant').firstChild.onclick = () => { $('gh-form').reset(); $('gh-msg').textContent = ''; readAccess(); $('gh').showModal(); };
 $('gh-no').onclick = () => $('gh').close();
-$('gh').onclose = () => { $('gh-form').reset(); if (src) readSetup(); };
+$('gh').onclose = () => { $('gh-form').reset(); if (src) readSetup(); else if (!$('imp-grant').hidden) readRepo(); };
 $('gh-form').onsubmit = async e => {
   e.preventDefault();
   $('gh-yes').disabled = true;
